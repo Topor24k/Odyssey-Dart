@@ -5,30 +5,55 @@ import 'package:latlong2/latlong.dart';
 
 import '../theme/odyssey_theme.dart';
 import '../widgets/photo.dart';
+import 'intro_prefs.dart';
 import 'models.dart';
 import 'sample.dart';
 
 enum FriendStatus { none, requested, friends }
 
-/// Everything you do in the app: likes, saves, joined events, friends, your
-/// journal, and the posts, plans and map pins you add. Lives for the session
-/// only.
+/// What a reminder card on Home asks you to do.
+enum NudgeKind { documentDay, postPlan, finishDraft }
+
+/// A gentle reminder: a day to write up, a trip to post, a draft to finish.
+class Nudge {
+  const Nudge({
+    required this.kind,
+    required this.id,
+    required this.title,
+    required this.body,
+    required this.action,
+    this.planId,
+    this.dayIndex,
+    this.storyId,
+  });
+
+  final NudgeKind kind;
+
+  /// Stable, so a dismissed reminder stays dismissed.
+  final String id;
+  final String title;
+  final String body;
+  final String action;
+  final String? planId;
+  final int? dayIndex;
+  final String? storyId;
+}
+
+/// Everything in the app: stories, plans, your schedule, reactions,
+/// comments, saves and friends. Lives for the session only.
 class AppStore extends ChangeNotifier {
   AppStore._();
 
   static final instance = AppStore._();
 
-  /// The selected bottom-bar tab: Home, Schedule, Map, Journal, Events.
+  /// The bottom-bar tab: Home, Stories, Map, Plans, Schedule.
   final tab = ValueNotifier<int>(0);
 
-  /// Set to ask the map to enter pin-dropping mode.
-  final pinRequest = ValueNotifier<int>(0);
+  /// Set to a story's or plan's id to ask the map to show it.
+  final mapFocus = ValueNotifier<String?>(null);
 
-  /// Set to a pin's id to ask the map to show it.
-  final focusPin = ValueNotifier<String?>(null);
-
-  /// The Events tab's filter: All, Gatherings, Expeditions, Joined.
-  final eventsFilter = ValueNotifier<int>(0);
+  /// When reminders appear. Loaded from the phone on sign in.
+  final reminders = ValueNotifier<ReminderSettings>(const ReminderSettings());
 
   String _userName = 'Wayfarer';
 
@@ -37,6 +62,16 @@ class AppStore extends ChangeNotifier {
   void signIn(String name) {
     _userName = name;
     tab.value = 0;
+    ReminderPrefs.load().then((r) {
+      reminders.value = r;
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void setReminders(ReminderSettings settings) {
+    reminders.value = settings;
+    ReminderPrefs.save(settings);
     notifyListeners();
   }
 
@@ -48,8 +83,6 @@ class AppStore extends ChangeNotifier {
     bio: 'Tracing Southeast Asia one journey at a time.',
     tint: AppColors.ink,
     style: 'Wayfarer',
-    stories: _journal.where((e) => e.kind == EntryKind.story).length,
-    trips: attendedEvents.length,
     friends: friendCount,
     cover: Photos.lanHa,
   );
@@ -57,92 +90,405 @@ class AppStore extends ChangeNotifier {
   Person person(String id) =>
       id == 'me' ? me : Sample.people.firstWhere((p) => p.id == id);
 
-  TripEvent event(String id) => Sample.events.firstWhere((e) => e.id == id);
+  String newId(String prefix) =>
+      '$prefix-${DateTime.now().microsecondsSinceEpoch}';
+
+  DateTime get today => DateUtils.dateOnly(DateTime.now());
+
+  // Stories ──────────────────────────────────────────────────────────────
+
+  final List<Story> _stories = [...Sample.stories];
+
+  Story? story(String id) => _stories.where((s) => s.id == id).firstOrNull;
+
+  List<Story> get publishedStories =>
+      _stories.where((s) => s.published).toList()
+        ..sort((a, b) => b.postedAt.compareTo(a.postedAt));
+
+  /// Stories you wrote or co-wrote, newest first.
+  List<Story> get myStories =>
+      _stories.where((s) => s.writerIds.contains('me')).toList()
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
+  /// Adds a new story or replaces the one with the same id.
+  void saveStory(Story story) {
+    final i = _stories.indexWhere((s) => s.id == story.id);
+    i >= 0 ? _stories[i] = story : _stories.add(story);
+    notifyListeners();
+  }
+
+  /// Takes a story away; returns it so it can be put back.
+  Story? deleteStory(String id) {
+    final i = _stories.indexWhere((s) => s.id == id);
+    if (i < 0) return null;
+    final removed = _stories.removeAt(i);
+    notifyListeners();
+    return removed;
+  }
+
+  // Plans ────────────────────────────────────────────────────────────────
+
+  final List<TripPlan> _plans = [...Sample.plans];
+
+  TripPlan? plan(String id) => _plans.where((p) => p.id == id).firstOrNull;
+
+  /// Your own plans: under way first, then back home, coming up, posted.
+  List<TripPlan> get myPlans {
+    int rank(TripPlan p) => switch (p.stage(today)) {
+      PlanStage.travelling => 0,
+      PlanStage.travelled => 1,
+      PlanStage.upcoming => 2,
+      PlanStage.posted => 3,
+    };
+    return _plans.where((p) => p.authorId == 'me').toList()..sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      return r != 0 ? r : a.start.compareTo(b.start);
+    });
+  }
+
+  List<TripPlan> get postedPlans => _plans.where((p) => p.posted).toList();
+
+  TripPlan createPlan({
+    required String title,
+    required DateTime start,
+    required int dayCount,
+    required Photo cover,
+    List<String> companionIds = const [],
+  }) {
+    final plan = TripPlan(
+      id: newId('tp'),
+      authorId: 'me',
+      title: title,
+      summary: '',
+      cover: cover,
+      start: DateUtils.dateOnly(start),
+      companionIds: companionIds,
+      days: [for (var i = 0; i < dayCount; i++) PlanDay(id: newId('d$i'))],
+    );
+    _plans.add(plan);
+    notifyListeners();
+    return plan;
+  }
+
+  void _update(String planId, TripPlan Function(TripPlan p) change) {
+    final i = _plans.indexWhere((p) => p.id == planId);
+    if (i < 0 || _plans[i].posted) return; // Posted plans are settled.
+    _plans[i] = change(_plans[i]);
+    notifyListeners();
+  }
+
+  void editPlan(
+    String planId, {
+    String? title,
+    String? summary,
+    Photo? cover,
+    List<String>? companionIds,
+  }) => _update(
+    planId,
+    (p) => p.copyWith(
+      title: title,
+      summary: summary,
+      cover: cover,
+      companionIds: companionIds,
+    ),
+  );
+
+  /// Moves the whole trip; every day keeps its place in the itinerary.
+  void movePlanStart(String planId, DateTime start) =>
+      _update(planId, (p) => p.copyWith(start: DateUtils.dateOnly(start)));
+
+  /// Moves a day to another position. Day numbers and dates follow.
+  void moveDay(String planId, int from, int to) => _update(planId, (p) {
+    final days = [...p.days];
+    final day = days.removeAt(from);
+    days.insert(to.clamp(0, days.length), day);
+    return p.copyWith(days: days);
+  });
+
+  void addDay(String planId) => _update(
+    planId,
+    (p) => p.copyWith(
+      days: [
+        ...p.days,
+        PlanDay(id: newId('d')),
+      ],
+    ),
+  );
+
+  void removeDay(String planId, int index) => _update(planId, (p) {
+    if (p.days.length <= 1) return p;
+    return p.copyWith(days: [...p.days]..removeAt(index));
+  });
+
+  void _changeDay(String planId, int index, PlanDay Function(PlanDay d) f) =>
+      _update(planId, (p) {
+        final days = [...p.days];
+        days[index] = f(days[index]);
+        return p.copyWith(days: days);
+      });
+
+  void addStop(String planId, int dayIndex, Stop stop) => _changeDay(
+    planId,
+    dayIndex,
+    (d) => d.copyWith(stops: [...d.stops, stop]),
+  );
+
+  /// Saves an edited stop on [dayIndex] — which may be a different day from
+  /// the one it was on.
+  void saveStop(String planId, int dayIndex, Stop stop) => _update(planId, (p) {
+    final days = [
+      for (final d in p.days)
+        d.copyWith(stops: d.stops.where((s) => s.id != stop.id).toList()),
+    ];
+    days[dayIndex] = days[dayIndex].copyWith(
+      stops: [...days[dayIndex].stops, stop],
+    );
+    return p.copyWith(days: days);
+  });
+
+  void removeStop(String planId, String stopId) => _update(
+    planId,
+    (p) => p.copyWith(
+      days: [
+        for (final d in p.days)
+          d.copyWith(stops: d.stops.where((s) => s.id != stopId).toList()),
+      ],
+    ),
+  );
+
+  void documentDay(
+    String planId,
+    int dayIndex, {
+    required String note,
+    required List<Photo> photos,
+  }) => _changeDay(
+    planId,
+    dayIndex,
+    (d) => d.copyWith(note: note, photos: photos),
+  );
+
+  /// Puts a travelled plan on the feed. After this it can't be changed.
+  void postPlan(String planId) {
+    final i = _plans.indexWhere((p) => p.id == planId);
+    if (i < 0 || !_plans[i].canPost(DateTime.now())) return;
+    _plans[i] = _plans[i].copyWith(posted: true, postedAt: DateTime.now());
+    notifyListeners();
+  }
+
+  /// Copies someone's itinerary into your plans, starting next week. Their
+  /// notes and photos stay theirs.
+  TripPlan copyPlan(String planId) {
+    final source = plan(planId)!;
+    final copy = TripPlan(
+      id: newId('tp'),
+      authorId: 'me',
+      title: source.title,
+      summary: source.summary,
+      cover: source.cover,
+      start: today.add(const Duration(days: 7)),
+      copiedFrom: source.id,
+      days: [
+        for (final d in source.days)
+          PlanDay(id: newId('d'), stops: [for (final s in d.stops) s]),
+      ],
+    );
+    _plans.add(copy);
+    notifyListeners();
+    return copy;
+  }
+
+  TripPlan? deletePlan(String planId) {
+    final i = _plans.indexWhere((p) => p.id == planId);
+    if (i < 0) return null;
+    final removed = _plans.removeAt(i);
+    notifyListeners();
+    return removed;
+  }
+
+  /// Puts a plan back as it was — after a delete, or an undo.
+  void restorePlan(TripPlan plan) {
+    final i = _plans.indexWhere((p) => p.id == plan.id);
+    i >= 0 ? _plans[i] = plan : _plans.add(plan);
+    notifyListeners();
+  }
+
+  /// Your plans' days that fall on [day].
+  List<(TripPlan, int)> planDaysOn(DateTime day) => [
+    for (final p in _plans.where((p) => p.authorId == 'me'))
+      for (var i = 0; i < p.days.length; i++)
+        if (DateUtils.isSameDay(p.dateOf(i), day)) (p, i),
+  ];
 
   // Feed ─────────────────────────────────────────────────────────────────
 
-  final List<Post> _posts = [...Sample.posts];
-  final Set<String> _liked = {};
+  /// Published stories and posted plans, newest first.
+  List<Shareable> get feed =>
+      <Shareable>[...publishedStories, ...postedPlans]
+        ..sort((a, b) => b.postedAt.compareTo(a.postedAt));
+
+  Shareable? post(String id) => story(id) ?? plan(id);
+
+  final Map<String, Reaction> _myReactions = {};
+  final Map<String, List<Comment>> _comments = {
+    for (final e in Sample.comments.entries) e.key: [...e.value],
+  };
   final Set<String> _saved = {};
 
-  List<Post> get posts => List.unmodifiable(_posts);
+  Reaction? reactionOf(String postId) => _myReactions[postId];
 
-  Post? post(String id) => _posts.where((p) => p.id == id).firstOrNull;
-
-  bool isLiked(String postId) => _liked.contains(postId);
-  bool isSaved(String postId) => _saved.contains(postId);
-
-  int likesOf(Post post) => post.likes + (isLiked(post.id) ? 1 : 0);
-
-  void toggleLike(String postId) {
-    _liked.contains(postId) ? _liked.remove(postId) : _liked.add(postId);
+  /// Sets your reaction, or clears it with null.
+  void react(String postId, Reaction? reaction) {
+    reaction == null
+        ? _myReactions.remove(postId)
+        : _myReactions[postId] = reaction;
     notifyListeners();
   }
+
+  Map<Reaction, int> reactionCounts(String postId) {
+    final counts = {...?Sample.reactions[postId]};
+    final mine = _myReactions[postId];
+    if (mine != null) counts[mine] = (counts[mine] ?? 0) + 1;
+    return counts;
+  }
+
+  int totalReactions(String postId) =>
+      reactionCounts(postId).values.fold(0, (a, b) => a + b);
+
+  List<Comment> comments(String postId) => _comments[postId] ?? const [];
+
+  void addComment(String postId, String text) {
+    (_comments[postId] ??= []).add(
+      Comment(id: newId('c'), authorId: 'me', text: text, at: DateTime.now()),
+    );
+    notifyListeners();
+  }
+
+  bool isSaved(String postId) => _saved.contains(postId);
 
   void toggleSave(String postId) {
     _saved.contains(postId) ? _saved.remove(postId) : _saved.add(postId);
     notifyListeners();
   }
 
-  void addPost(Post post) {
-    _posts.insert(0, post);
-    notifyListeners();
-  }
+  // Schedule ─────────────────────────────────────────────────────────────
 
-  String newId(String prefix) =>
-      '$prefix-${DateTime.now().microsecondsSinceEpoch}';
+  final List<ScheduleItem> _schedule = [...Sample.schedule];
 
-  // Events ───────────────────────────────────────────────────────────────
+  ScheduleItem? scheduleItem(String id) =>
+      _schedule.where((s) => s.id == id).firstOrNull;
 
-  final Set<String> _joined = {...Sample.joinedEventIds};
-
-  /// Past events you took off your calendar. You still attended them.
-  final Set<String> _offCalendar = {};
-
-  bool isJoined(String eventId) => _joined.contains(eventId);
-
-  bool hasEnded(TripEvent e) => e.end.isBefore(DateTime.now());
-
-  /// Over, and you were there: the host marks everyone who joined.
-  bool attended(TripEvent e) => hasEnded(e) && isJoined(e.id);
-
-  /// Join or leave. An event that's over can't be joined or left.
-  void toggleJoin(String eventId) {
-    if (hasEnded(event(eventId))) return;
-    _joined.contains(eventId) ? _joined.remove(eventId) : _joined.add(eventId);
-    _offCalendar.remove(eventId);
-    notifyListeners();
-  }
-
-  /// Takes a joined event off your schedule. For one still to come, that
-  /// means leaving it; one that's over just leaves the calendar and stays
-  /// in your joined events. Returns true if you left.
-  bool removeEventFromSchedule(String eventId) {
-    final e = event(eventId);
-    if (hasEnded(e)) {
-      _offCalendar.add(eventId);
-      notifyListeners();
-      return false;
-    }
-    _joined.remove(eventId);
-    notifyListeners();
-    return true;
-  }
-
-  /// Joined events still to come, soonest first.
-  List<TripEvent> get upcomingJoined =>
-      Sample.events.where((e) => isJoined(e.id) && !hasEnded(e)).toList()
+  /// From today on, soonest first.
+  List<ScheduleItem> get upcoming =>
+      _schedule.where((s) => !s.start.isBefore(today)).toList()
         ..sort((a, b) => a.start.compareTo(b.start));
 
-  /// Events you went to, most recent first, whether or not they are still
-  /// on your calendar.
-  List<TripEvent> get attendedEvents =>
-      Sample.events.where(attended).toList()
-        ..sort((a, b) => b.start.compareTo(a.start));
+  /// Before today, most recent first, optionally matching [query] in the
+  /// title, place or people's names.
+  List<ScheduleItem> archive([String query = '']) {
+    final q = query.trim().toLowerCase();
+    return _schedule.where((s) {
+      if (!s.start.isBefore(today)) return false;
+      if (q.isEmpty) return true;
+      final names = s.peopleIds.map((id) => person(id).name).join(' ');
+      return '${s.title} ${s.place} $names'.toLowerCase().contains(q);
+    }).toList()..sort((a, b) => b.start.compareTo(a.start));
+  }
 
-  /// Everyone going, counting you once you join.
-  int goingCount(TripEvent e) =>
-      1 + e.attendeeIds.length + (isJoined(e.id) ? 1 : 0);
+  void addScheduleItem(ScheduleItem item) {
+    _schedule.add(item);
+    notifyListeners();
+  }
+
+  /// Moves something to a new date and time — it didn't happen, or the
+  /// plans changed.
+  void moveScheduleItem(String id, DateTime start) {
+    final i = _schedule.indexWhere((s) => s.id == id);
+    if (i < 0) return;
+    _schedule[i] = _schedule[i].copyWith(start: start);
+    notifyListeners();
+  }
+
+  /// Puts a copy of something on a new date, to do it again.
+  ScheduleItem repeatScheduleItem(String id, DateTime start) {
+    final copy = scheduleItem(id)!.copyWith(id: newId('sc'), start: start);
+    _schedule.add(copy);
+    notifyListeners();
+    return copy;
+  }
+
+  ScheduleItem? removeScheduleItem(String id) {
+    final i = _schedule.indexWhere((s) => s.id == id);
+    if (i < 0) return null;
+    final removed = _schedule.removeAt(i);
+    notifyListeners();
+    return removed;
+  }
+
+  // Reminders ────────────────────────────────────────────────────────────
+
+  final Set<String> _dismissed = {};
+
+  void dismissNudge(String id) {
+    _dismissed.add(id);
+    notifyListeners();
+  }
+
+  /// What's worth a reminder right now, given your reminder settings.
+  List<Nudge> get nudges {
+    final r = reminders.value;
+    final now = DateTime.now();
+    final out = <Nudge>[];
+    for (final p in _plans.where((p) => p.authorId == 'me' && !p.posted)) {
+      if (r.afterEachDay) {
+        // The latest day that has come but isn't written up yet.
+        for (var i = p.days.length - 1; i >= 0; i--) {
+          if (p.canDocument(i, now) && !p.days[i].documented) {
+            out.add(
+              Nudge(
+                kind: NudgeKind.documentDay,
+                id: 'doc-${p.days[i].id}',
+                title: DateUtils.isSameDay(p.dateOf(i), now)
+                    ? 'Day ${i + 1} of ${p.title} is today'
+                    : 'Write up Day ${i + 1} of ${p.title}',
+                body: 'Add a few lines and photos while it\'s fresh.',
+                action: 'Write it up',
+                planId: p.id,
+                dayIndex: i,
+              ),
+            );
+            break;
+          }
+        }
+      }
+      if (r.whenTripEnds && p.stage(now) == PlanStage.travelled) {
+        out.add(
+          Nudge(
+            kind: NudgeKind.postPlan,
+            id: 'post-${p.id}',
+            title: 'You\'re back from ${p.title}',
+            body: 'Post it so others can follow your route.',
+            action: 'Review and post',
+            planId: p.id,
+          ),
+        );
+      }
+    }
+    if (r.drafts) {
+      for (final s in myStories.where((s) => !s.published)) {
+        out.add(
+          Nudge(
+            kind: NudgeKind.finishDraft,
+            id: 'draft-${s.id}',
+            title: 'Your draft is waiting',
+            body: '“${s.title}” isn\'t published yet.',
+            action: 'Finish it',
+            storyId: s.id,
+          ),
+        );
+      }
+    }
+    return out.where((n) => !_dismissed.contains(n.id)).toList();
+  }
 
   // Friends ──────────────────────────────────────────────────────────────
 
@@ -152,6 +498,11 @@ class AppStore extends ChangeNotifier {
 
   FriendStatus statusOf(String personId) =>
       _friends[personId] ?? FriendStatus.none;
+
+  bool isFriend(String personId) => statusOf(personId) == FriendStatus.friends;
+
+  List<Person> get friends =>
+      Sample.people.where((p) => isFriend(p.id)).toList();
 
   int get friendCount =>
       _friends.values.where((s) => s == FriendStatus.friends).length;
@@ -173,176 +524,12 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Schedule ─────────────────────────────────────────────────────────────
-
-  final List<PlanItem> _plans = [...Sample.plans];
-
-  PlanItem? plan(String id) => _plans.where((p) => p.id == id).firstOrNull;
-
-  void addPlan(PlanItem plan) {
-    _plans.add(plan);
-    notifyListeners();
-  }
-
-  /// Takes a plan off your schedule. A journal entry written from it stays.
-  void removePlan(String id) {
-    _plans.removeWhere((p) => p.id == id);
-    notifyListeners();
-  }
-
-  /// You've been: you can write about a trip once its time has come. To-dos
-  /// like packing are just reminders.
-  bool canWriteUp(PlanItem plan) =>
-      plan.eventId == null &&
-      plan.kind != PlanKind.task &&
-      plan.start.isBefore(DateTime.now());
-
-  /// Your plans and joined events on [day], earliest first. A multi-day
-  /// expedition appears on each of its days.
-  List<PlanItem> itemsOn(DateTime day) {
-    final date = DateUtils.dateOnly(day);
-    final items = [
-      for (final p in _plans)
-        if (DateUtils.isSameDay(p.start, date)) p,
-    ];
-    for (final e in Sample.events.where(
-      (e) => isJoined(e.id) && !_offCalendar.contains(e.id),
-    )) {
-      final first = DateUtils.dateOnly(e.start);
-      final dayIndex = date.difference(first).inDays;
-      if (dayIndex < 0 || dayIndex >= e.dayCount) continue;
-      items.add(
-        PlanItem(
-          id: '${e.id}-$dayIndex',
-          title: e.dayCount > 1 ? '${e.title} · Day ${dayIndex + 1}' : e.title,
-          kind: PlanKind.event,
-          start: dayIndex == 0
-              ? e.start
-              : date.add(Duration(hours: e.start.hour)),
-          length: e.dayCount > 1 ? const Duration(hours: 8) : e.length,
-          place: e.place,
-          peopleIds: [e.hostId, ...e.attendeeIds],
-          eventId: e.id,
-        ),
-      );
-    }
-    items.sort((a, b) => a.start.compareTo(b.start));
-    return items;
-  }
-
-  bool hasItemsOn(DateTime day) => itemsOn(day).isNotEmpty;
-
   // Map ──────────────────────────────────────────────────────────────────
 
-  final List<MapStory> _mapStories = [...Sample.mapStories];
-
-  List<MapStory> get mapStories => List.unmodifiable(_mapStories);
-
-  /// Puts your story on the map, and in your journal.
-  void pinStory(MapStory story) {
-    _mapStories.add(story);
-    _journal.add(
-      JournalEntry(
-        id: newId('j'),
-        kind: EntryKind.pin,
-        title: story.title,
-        paragraphs: [story.note],
-        place: story.place,
-        date: DateTime.now(),
-        photos: [story.photo],
-        shared: true,
-        pinId: story.id,
-      ),
-    );
-    notifyListeners();
-  }
-
-  /// Opens the map tab ready to drop a pin.
-  void startPinning() {
-    tab.value = 2;
-    pinRequest.value++;
-  }
-
-  /// Opens the map tab on one of the pins.
-  void showOnMap(String pinId) {
-    tab.value = 2;
-    focusPin.value = pinId;
-  }
-
-  // Journal ──────────────────────────────────────────────────────────────
-
-  final List<JournalEntry> _journal = [...Sample.journal];
-
-  /// Everything you have written, newest first.
-  List<JournalEntry> get journal =>
-      [..._journal]..sort((a, b) => b.date.compareTo(a.date));
-
-  JournalEntry? entry(String id) =>
-      _journal.where((e) => e.id == id).firstOrNull;
-
-  /// Keeps what you wrote in your journal and, if [share], posts it to
-  /// Moments as well. Written [from] a plan, it is dated to the plan and
-  /// linked to it.
-  JournalEntry write({
-    required EntryKind kind,
-    required List<String> paragraphs,
-    required String place,
-    String? title,
-    List<Photo> photos = const [],
-    bool share = true,
-    PlanItem? from,
-  }) {
-    assert(
-      kind != EntryKind.story || photos.isNotEmpty,
-      'A story needs at least one photo.',
-    );
-    assert(kind != EntryKind.note || photos.length <= 1, 'One photo a note.');
-    final entry = JournalEntry(
-      id: newId('j'),
-      kind: kind,
-      title: title,
-      paragraphs: paragraphs,
-      place: place,
-      date: from?.start ?? DateTime.now(),
-      photos: photos,
-    );
-    _journal.add(entry);
-    if (from != null) {
-      final i = _plans.indexWhere((p) => p.id == from.id);
-      if (i >= 0) _plans[i] = _plans[i].withJournal(entry.id);
-    }
-    if (share) return _share(entry);
-    notifyListeners();
-    return entry;
-  }
-
-  /// Deletes an entry for good: its post leaves Moments, its pin leaves the
-  /// map, and a plan it was written from can be written up again.
-  void deleteEntry(String id) {
-    final e = entry(id);
-    if (e == null) return;
-    _journal.removeWhere((x) => x.id == id);
-    if (e.postId != null) _posts.removeWhere((p) => p.id == e.postId);
-    if (e.pinId != null) _mapStories.removeWhere((s) => s.id == e.pinId);
-    for (var i = 0; i < _plans.length; i++) {
-      if (_plans[i].journalId == id) _plans[i] = _plans[i].withJournal(null);
-    }
-    notifyListeners();
-  }
-
-  /// Posts a private entry to Moments.
-  void shareEntry(String id) {
-    final e = entry(id);
-    if (e != null && !e.shared) _share(e);
-  }
-
-  JournalEntry _share(JournalEntry e) {
-    final post = e.toPost(id: newId('post'), ago: 'Just now');
-    _posts.insert(0, post);
-    final shared = e.shareAs(post.id);
-    _journal[_journal.indexWhere((x) => x.id == e.id)] = shared;
-    notifyListeners();
-    return shared;
+  /// Opens the map on a story's pin or a plan's route.
+  void showOnMap(String id) {
+    tab.value = 1;
+    mapFocus.value = id;
   }
 
   LatLng get home => const LatLng(21.0285, 105.8542);

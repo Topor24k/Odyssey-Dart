@@ -1,63 +1,53 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../app/app_shell.dart';
+import '../data/app_store.dart';
 import '../data/intro_prefs.dart';
 import '../theme/odyssey_theme.dart';
-import '../widgets/kit.dart';
 import '../widgets/motion.dart';
-import '../widgets/photo.dart';
 
-class _Page {
-  const _Page(this.photo, this.place, this.title, this.body);
+class _Step {
+  const _Step(this.lines, this.arrowAfter, this.body, this.art);
 
-  final Photo photo;
-  final String place;
-  final String title;
+  /// The headline, one entry per line. A small arrow pill sits inline
+  /// after the word at [arrowAfter] (line, word index).
+  final List<String> lines;
+  final (int, int) arrowAfter;
   final String body;
+  final _Art art;
 }
 
-const _pages = [
-  _Page(
-    Photos.haGiangPeak,
-    'Mã Pí Lèng, Vietnam',
-    'Travel slower.\nRemember more.',
-    'Odyssey is a field journal and a circle of wayfarers across '
-        'Southeast Asia.',
+enum _Art { pin, page, days }
+
+const _steps = [
+  _Step(
+    ['Pin it where', 'it happened.'],
+    (1, 0),
+    'Every story starts on the map, so you and others can always find the place again.',
+    _Art.pin,
   ),
-  _Page(
-    Photos.kayanganLake,
-    'Coron, Philippines',
-    'Share the road\nwith your circle.',
-    'Stories, quick notes and invites from people travelling the same way.',
+  _Step(
+    ['Write it like', 'an article.'],
+    (0, 1),
+    'Photos between paragraphs, words in bold or italic, a friend as co-writer.',
+    _Art.page,
   ),
-  _Page(
-    Photos.batadTerraces,
-    'Batad, Philippines',
-    'Pin stories where\nthey happened.',
-    'Drop yours on the map, and find the places others loved.',
-  ),
-  _Page(
-    Photos.segaraAnak,
-    'Rinjani, Indonesia',
-    'Plan the days,\njoin the climb.',
-    'Your schedule keeps your plans and every gathering or expedition you '
-        'join.',
-  ),
-  _Page(
-    Photos.trangAn,
-    'Ninh Bình, Vietnam',
-    'Keep it all in\nyour journal.',
-    'Shared or private, everything you write stays with you.',
+  _Step(
+    ['Plan days.', 'Get nudged.'],
+    (1, 0),
+    'Pin each stop of a trip, then write each day up while it\'s fresh. Choose your reminders:',
+    _Art.days,
   ),
 ];
 
-/// A short photo tour of what Odyssey does, played after signing up. Skip
-/// it at any time; tick "Don't show this again" and it won't come back.
+/// Three lime pages that show what Odyssey is for. Skip at any time; the
+/// last page chooses reminders and can turn the tour off for good.
 class IntroScreen extends StatefulWidget {
   const IntroScreen({super.key, required this.name});
 
-  /// Your first name, for the welcome on the first page.
   final String name;
 
   @override
@@ -67,44 +57,31 @@ class IntroScreen extends StatefulWidget {
 class _IntroScreenState extends State<IntroScreen>
     with SingleTickerProviderStateMixin {
   final _pager = PageController();
-
-  /// A slow drift on the photo, so each page feels alive.
-  late final AnimationController _drift = AnimationController(
+  final _store = AppStore.instance;
+  late ReminderSettings _reminders = _store.reminders.value;
+  late final _nudge = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 14),
-  )..repeat(reverse: true);
-
+    duration: const Duration(milliseconds: 1600),
+  );
   int _index = 0;
   bool _dontShow = false;
   bool _leaving = false;
 
-  bool get _last => _index == _pages.length - 1;
-
-  /// Full screen and cropped tall, so the photos load at full size.
-  static const _photoWidth = 4000.0;
+  bool get _last => _index == _steps.length - 1;
 
   @override
   void initState() {
     super.initState();
     IntroPrefs.markSeen();
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    // Load every page's photo now, so swiping never waits.
-    for (final page in _pages) {
-      precacheImage(
-        PhotoImage.providerFor(context, page.photo, width: _photoWidth),
-        context,
-      );
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !AppMotion.reduced(context)) _nudge.repeat();
+    });
   }
 
   @override
   void dispose() {
     _pager.dispose();
-    _drift.dispose();
+    _nudge.dispose();
     super.dispose();
   }
 
@@ -112,10 +89,12 @@ class _IntroScreenState extends State<IntroScreen>
     HapticFeedback.lightImpact();
     if (_last) {
       _finish();
+    } else if (AppMotion.reduced(context)) {
+      _pager.jumpToPage(_index + 1);
     } else {
       _pager.nextPage(
-        duration: const Duration(milliseconds: 520),
-        curve: Curves.easeInOutCubic,
+        duration: const Duration(milliseconds: 420),
+        curve: AppMotion.ease,
       );
     }
   }
@@ -123,11 +102,12 @@ class _IntroScreenState extends State<IntroScreen>
   Future<void> _finish() async {
     if (_leaving) return;
     _leaving = true;
+    _store.setReminders(_reminders);
     if (_dontShow) await IntroPrefs.hideForGood();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder<void>(
-        transitionDuration: const Duration(milliseconds: 600),
+        transitionDuration: AppMotion.enter,
         pageBuilder: (context, _, _) => const AppShell(),
         transitionsBuilder: (context, animation, _, child) =>
             FadeTransition(opacity: animation, child: child),
@@ -137,230 +117,162 @@ class _IntroScreenState extends State<IntroScreen>
 
   @override
   Widget build(BuildContext context) {
-    final page = _pages[_index];
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light.copyWith(
-        statusBarColor: Colors.transparent,
-        systemNavigationBarColor: const Color(0xFF102421),
-      ),
+    final lime = AppColors.accent;
+    final ink = AppColors.onAccent;
+    return AnnotatedRegion(
+      value: const SystemUiOverlayStyleDark(),
       child: Scaffold(
-        backgroundColor: const Color(0xFF102421),
-        body: Stack(
-          fit: StackFit.expand,
-          children: [
-            PageView.builder(
-              controller: _pager,
-              itemCount: _pages.length,
-              onPageChanged: (i) {
-                HapticFeedback.selectionClick();
-                setState(() => _index = i);
-              },
-              itemBuilder: (context, i) => _Backdrop(
-                photo: _pages[i].photo,
-                index: i,
-                pager: _pager,
-                drift: _drift,
-              ),
-            ),
-            const IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      Color(0x99102421),
-                      Color(0x00102421),
-                      Color(0x00102421),
-                      Color(0xCC102421),
-                      Color(0xF7102421),
-                    ],
-                    stops: [0, 0.22, 0.42, 0.72, 1],
-                  ),
+        backgroundColor: lime,
+        body: SafeArea(
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.screen,
+                  AppSpace.s,
+                  AppSpace.s,
+                  0,
                 ),
-              ),
-            ),
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
-                    Row(
-                      children: [
-                        const Wordmark(size: 19, color: Colors.white),
-                        const Spacer(),
-                        TextButton(
-                          onPressed: _finish,
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.white,
-                          ),
-                          child: Text(
-                            'Skip',
-                            style: OdysseyType.sans(
-                              14,
-                              color: Colors.white,
-                              weight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                    _Progress(pager: _pager, count: _steps.length, color: ink),
                     const Spacer(),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 460),
-                      switchInCurve: Curves.easeOutCubic,
-                      switchOutCurve: Curves.easeInCubic,
-                      layoutBuilder: (current, previous) => Stack(
-                        alignment: Alignment.bottomLeft,
-                        children: [...previous, ?current],
-                      ),
-                      transitionBuilder: (child, animation) => FadeTransition(
-                        opacity: animation,
-                        child: SlideTransition(
-                          position: Tween(
-                            begin: const Offset(0, 0.12),
-                            end: Offset.zero,
-                          ).animate(animation),
-                          child: child,
+                    if (!_last)
+                      TextButton(
+                        onPressed: _finish,
+                        style: TextButton.styleFrom(
+                          foregroundColor: ink,
+                          minimumSize: const Size(64, 48),
+                        ),
+                        child: Text(
+                          'Skip',
+                          style: OdysseyType.sans(
+                            15,
+                            color: ink,
+                            weight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                      child: _Copy(
-                        key: ValueKey(_index),
-                        page: page,
-                        body: _index == 0 && widget.name.isNotEmpty
-                            ? 'Welcome, ${widget.name}. ${page.body}'
-                            : page.body,
-                      ),
-                    ),
-                    const SizedBox(height: 28),
-                    Row(
-                      children: [
-                        _Progress(pager: _pager, count: _pages.length),
-                        const Spacer(),
-                        _NextButton(last: _last, onTap: _next),
-                      ],
-                    ),
-                    const SizedBox(height: 18),
-                    _DontShow(
-                      value: _dontShow,
-                      onChanged: (v) {
-                        HapticFeedback.selectionClick();
-                        setState(() => _dontShow = v);
-                      },
-                    ),
                   ],
                 ),
               ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The page's photo, sliding a little slower than the page (parallax) and
-/// drifting closer while it's on screen.
-class _Backdrop extends StatelessWidget {
-  const _Backdrop({
-    required this.photo,
-    required this.index,
-    required this.pager,
-    required this.drift,
-  });
-
-  final Photo photo;
-  final int index;
-  final PageController pager;
-  final Animation<double> drift;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: Listenable.merge([pager, drift]),
-      builder: (context, child) {
-        final page = pager.hasClients && pager.position.haveDimensions
-            ? pager.page ?? 0
-            : 0.0;
-        final offset = (page - index).clamp(-1.0, 1.0);
-        final scale = 1.08 + 0.06 * Curves.easeInOut.transform(drift.value);
-        return ClipRect(
-          child: Transform.scale(
-            scale: scale,
-            child: PhotoImage(
-              photo,
-              width: _IntroScreenState._photoWidth,
-              alignment: Alignment(offset * 0.7, 0),
-              background: const Color(0xFF102421),
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _Copy extends StatelessWidget {
-  const _Copy({super.key, required this.page, required this.body});
-
-  final _Page page;
-  final String body;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          padding: const EdgeInsets.fromLTRB(9, 5, 11, 5),
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.16),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: Colors.white.withValues(alpha: 0.28)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.place_outlined, size: 13, color: Colors.white),
-              const SizedBox(width: 5),
-              Text(
-                page.place.toUpperCase(),
-                style: OdysseyType.caps(
-                  9.5,
-                  color: Colors.white,
-                  letterSpacing: 1.6,
+              Expanded(
+                child: PageView.builder(
+                  controller: _pager,
+                  itemCount: _steps.length,
+                  onPageChanged: (i) => setState(() => _index = i),
+                  itemBuilder: (context, i) => _StepPage(
+                    step: _steps[i],
+                    index: i,
+                    pager: _pager,
+                    welcome: i == 0 && widget.name.isNotEmpty
+                        ? 'Welcome, ${widget.name}'
+                        : null,
+                    extra: i == _steps.length - 1
+                        ? _ReminderChoices(
+                            value: _reminders,
+                            dontShow: _dontShow,
+                            onChanged: (r) => setState(() => _reminders = r),
+                            onDontShow: (v) => setState(() => _dontShow = v),
+                          )
+                        : null,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.screen,
+                  0,
+                  AppSpace.screen,
+                  AppSpace.l,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _last
+                            ? 'Start exploring'
+                            : 'Step ${_index + 1} of ${_steps.length}',
+                        style: OdysseyType.sans(
+                          15,
+                          color: ink,
+                          weight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Semantics(
+                      button: true,
+                      label: _last ? 'Start exploring' : 'Next',
+                      excludeSemantics: true,
+                      child: Press(
+                        child: Material(
+                          color: AppColors.inkCard,
+                          shape: const CircleBorder(),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: _next,
+                            child: SizedBox(
+                              width: 72,
+                              height: 72,
+                              child: AnimatedBuilder(
+                                animation: _nudge,
+                                builder: (context, child) {
+                                  // A small, patient nudge to the right.
+                                  final t = _nudge.value;
+                                  final dx = t < 0.3
+                                      ? math.sin(t / 0.3 * math.pi) * 5
+                                      : 0.0;
+                                  return Transform.translate(
+                                    offset: Offset(dx, 0),
+                                    child: child,
+                                  );
+                                },
+                                child: Icon(
+                                  _last
+                                      ? Icons.check_rounded
+                                      : Icons.arrow_forward_rounded,
+                                  size: 28,
+                                  color: AppColors.accent,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 14),
-        Text(
-          page.title,
-          style: OdysseyType.display(
-            38,
-            color: Colors.white,
-            weight: FontWeight.w500,
-            height: 1.02,
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          body,
-          style: OdysseyType.sans(14.5, color: Colors.white70, height: 1.5),
-        ),
-      ],
+      ),
     );
   }
 }
 
-/// One short bar per page; the current one stretches out as you swipe.
+/// Dark status bar icons on lime.
+class SystemUiOverlayStyleDark extends SystemUiOverlayStyle {
+  const SystemUiOverlayStyleDark()
+    : super(
+        statusBarColor: const Color(0x00000000),
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      );
+}
+
+/// Dots that stretch into a progress bar as you swipe.
 class _Progress extends StatelessWidget {
-  const _Progress({required this.pager, required this.count});
+  const _Progress({
+    required this.pager,
+    required this.count,
+    required this.color,
+  });
 
   final PageController pager;
   final int count;
+  final Color color;
 
   @override
   Widget build(BuildContext context) {
@@ -370,98 +282,111 @@ class _Progress extends StatelessWidget {
         final page = pager.hasClients && pager.position.haveDimensions
             ? pager.page ?? 0
             : 0.0;
-        return Row(
-          children: [
-            for (var i = 0; i < count; i++)
-              Builder(
-                builder: (context) {
-                  final near = (1 - (page - i).abs()).clamp(0.0, 1.0);
-                  return Container(
-                    width: 8 + 22 * near,
-                    height: 4,
-                    margin: const EdgeInsets.only(right: 6),
-                    decoration: BoxDecoration(
-                      color: Color.lerp(Colors.white38, Colors.white, near),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  );
-                },
-              ),
-          ],
+        return Semantics(
+          label: 'Step ${page.round() + 1} of $count',
+          excludeSemantics: true,
+          child: Row(
+            children: [
+              for (var i = 0; i < count; i++)
+                Container(
+                  width: 10 + 26 * (1 - (page - i).abs()).clamp(0.0, 1.0),
+                  height: 8,
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    color: i <= page.round()
+                        ? color
+                        : color.withValues(alpha: 0.25),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+            ],
+          ),
         );
       },
     );
   }
 }
 
-/// A round arrow that opens out into "Start exploring" on the last page.
-class _NextButton extends StatelessWidget {
-  const _NextButton({required this.last, required this.onTap});
+class _StepPage extends StatelessWidget {
+  const _StepPage({
+    required this.step,
+    required this.index,
+    required this.pager,
+    this.welcome,
+    this.extra,
+  });
 
-  final bool last;
-  final VoidCallback onTap;
+  final _Step step;
+  final int index;
+  final PageController pager;
+  final String? welcome;
+  final Widget? extra;
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: last ? 'Start exploring' : 'Next',
-      child: Press(
-        child: GestureDetector(
-          onTap: onTap,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 380),
-            curve: Curves.easeOutBack,
-            width: last ? 172 : 58,
-            height: 58,
-            decoration: BoxDecoration(
-              color: AppColors.canvas,
-              borderRadius: BorderRadius.circular(29),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x40000000),
-                  blurRadius: 18,
-                  offset: Offset(0, 8),
-                ),
-              ],
-            ),
-            alignment: Alignment.center,
-            child: AnimatedSwitcher(
-              duration: const Duration(milliseconds: 220),
-              transitionBuilder: (child, animation) => FadeTransition(
-                opacity: animation,
-                child: ScaleTransition(scale: animation, child: child),
+    final ink = AppColors.onAccent;
+    final headline = OdysseyType.display(
+      44,
+      color: ink,
+      weight: FontWeight.w700,
+      height: 1.02,
+    );
+    return LayoutBuilder(
+      builder: (context, box) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpace.screen),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: box.maxHeight),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                height: math.min(260, box.maxHeight * 0.42),
+                child: _Parallax(pager: pager, index: index, art: step.art),
               ),
-              child: last
-                  ? Row(
-                      key: const ValueKey('start'),
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'Start exploring',
-                          maxLines: 1,
-                          softWrap: false,
-                          overflow: TextOverflow.clip,
-                          style: OdysseyType.sans(
-                            14.5,
-                            color: AppColors.ink,
-                            weight: FontWeight.w600,
-                          ),
+              if (welcome != null) ...[
+                Text(
+                  welcome!,
+                  style: OdysseyType.sans(
+                    15,
+                    color: ink,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpace.s),
+              ],
+              Semantics(
+                header: true,
+                label: step.lines.join(' '),
+                excludeSemantics: true,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var l = 0; l < step.lines.length; l++)
+                      _RevealLine(
+                        key: ValueKey('$index-$l'),
+                        delay: l,
+                        child: _LineWithArrow(
+                          text: step.lines[l],
+                          arrowAfter: step.arrowAfter.$1 == l
+                              ? step.arrowAfter.$2
+                              : null,
+                          style: headline,
                         ),
-                        const SizedBox(width: 6),
-                        const Icon(
-                          Icons.arrow_forward,
-                          size: 18,
-                          color: AppColors.ink,
-                        ),
-                      ],
-                    )
-                  : const Icon(
-                      Icons.arrow_forward,
-                      key: ValueKey('next'),
-                      color: AppColors.ink,
-                    ),
-            ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: AppSpace.m),
+              Text(
+                step.body,
+                style: OdysseyType.sans(17, color: ink, height: 1.45),
+              ),
+              if (extra != null) ...[
+                const SizedBox(height: AppSpace.l),
+                extra!,
+              ],
+              const SizedBox(height: AppSpace.l),
+            ],
           ),
         ),
       ),
@@ -469,57 +394,384 @@ class _NextButton extends StatelessWidget {
   }
 }
 
-class _DontShow extends StatelessWidget {
-  const _DontShow({required this.value, required this.onChanged});
+/// A headline line that slides up from behind a mask.
+class _RevealLine extends StatelessWidget {
+  const _RevealLine({super.key, required this.delay, required this.child});
 
-  final bool value;
-  final ValueChanged<bool> onChanged;
+  final int delay;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      checked: value,
-      label: 'Don\'t show this again',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => onChanged(!value),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                width: 18,
-                height: 18,
-                decoration: BoxDecoration(
-                  color: value ? Colors.white : Colors.transparent,
-                  borderRadius: BorderRadius.circular(5),
-                  border: Border.all(
-                    color: value ? Colors.white : Colors.white70,
-                    width: 1.4,
+    if (AppMotion.reduced(context)) return child;
+    return ClipRect(
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 1, end: 0),
+        duration: Duration(milliseconds: 420 + delay * 60),
+        curve: AppMotion.ease,
+        builder: (context, t, child) =>
+            FractionalTranslation(translation: Offset(0, t), child: child),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// A line of the headline with an ink pill holding a lime arrow, inline.
+class _LineWithArrow extends StatelessWidget {
+  const _LineWithArrow({
+    required this.text,
+    required this.style,
+    this.arrowAfter,
+  });
+
+  final String text;
+  final TextStyle style;
+  final int? arrowAfter;
+
+  @override
+  Widget build(BuildContext context) {
+    final words = text.split(' ');
+    return Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          for (var w = 0; w < words.length; w++) ...[
+            TextSpan(text: w == 0 ? words[w] : ' ${words[w]}'),
+            if (arrowAfter == w)
+              WidgetSpan(
+                alignment: PlaceholderAlignment.middle,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(horizontal: 8),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
                   ),
-                ),
-                child: AnimatedScale(
-                  scale: value ? 1 : 0,
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutBack,
-                  child: const Icon(
-                    Icons.check,
-                    size: 13,
-                    color: AppColors.ink,
+                  decoration: ShapeDecoration(
+                    color: AppColors.inkCard,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Icon(
+                    Icons.arrow_forward_rounded,
+                    color: AppColors.accent,
+                    size: 28,
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
-              Text(
-                'Don\'t show this again',
-                style: OdysseyType.sans(13, color: Colors.white70),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// The illustration in three layers that move at different speeds as you
+/// swipe.
+class _Parallax extends StatelessWidget {
+  const _Parallax({
+    required this.pager,
+    required this.index,
+    required this.art,
+  });
+
+  final PageController pager;
+  final int index;
+  final _Art art;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = AppMotion.reduced(context);
+    return ExcludeSemantics(
+      child: AnimatedBuilder(
+        animation: pager,
+        builder: (context, _) {
+          final page = pager.hasClients && pager.position.haveDimensions
+              ? pager.page ?? 0
+              : 0.0;
+          final d = reduce ? 0.0 : (page - index).clamp(-1.0, 1.0);
+          return TweenAnimationBuilder<double>(
+            tween: Tween(begin: reduce ? 1 : 0, end: 1),
+            duration: const Duration(milliseconds: 500),
+            curve: AppMotion.ease,
+            builder: (context, draw, _) => Stack(
+              alignment: Alignment.center,
+              children: [
+                for (var layer = 0; layer < 3; layer++)
+                  Transform.translate(
+                    offset: Offset(-d * 120 * (layer + 1) / 3, 0),
+                    child: CustomPaint(
+                      size: const Size(260, 220),
+                      painter: _ArtLayer(art, layer, draw, AppColors.onAccent),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _ArtLayer extends CustomPainter {
+  _ArtLayer(this.art, this.layer, this.t, this.color);
+
+  final _Art art;
+  final int layer;
+  final double t;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final stroke = Paint()
+      ..color = color.withValues(alpha: layer == 0 ? 0.35 : 1)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = layer == 2 ? 3 : 2
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final p = Path();
+    if (layer == 0) {
+      // Back: soft contour lines.
+      for (var i = 0; i < 4; i++) {
+        p
+          ..moveTo(0, h * (0.3 + i * 0.16))
+          ..cubicTo(
+            w * 0.3,
+            h * (0.2 + i * 0.16),
+            w * 0.6,
+            h * (0.42 + i * 0.16),
+            w,
+            h * (0.3 + i * 0.16),
+          );
+      }
+    } else {
+      switch (art) {
+        case _Art.pin:
+          if (layer == 1) {
+            p
+              ..moveTo(w * 0.12, h * 0.82)
+              ..cubicTo(w * 0.3, h * 0.6, w * 0.42, h * 0.9, w * 0.56, h * 0.7);
+            for (var i = 0; i < 5; i++) {
+              p.addOval(
+                Rect.fromCircle(
+                  center: Offset(w * (0.14 + i * 0.1), h * (0.8 - i * 0.03)),
+                  radius: 2,
+                ),
+              );
+            }
+          } else {
+            p
+              ..moveTo(w * 0.66, h * 0.72)
+              ..cubicTo(
+                w * 0.52,
+                h * 0.52,
+                w * 0.52,
+                h * 0.38,
+                w * 0.52,
+                h * 0.38,
+              )
+              ..arcToPoint(
+                Offset(w * 0.8, h * 0.38),
+                radius: Radius.circular(w * 0.14),
+              )
+              ..cubicTo(
+                w * 0.8,
+                h * 0.38,
+                w * 0.8,
+                h * 0.52,
+                w * 0.66,
+                h * 0.72,
+              )
+              ..addOval(
+                Rect.fromCircle(
+                  center: Offset(w * 0.66, h * 0.38),
+                  radius: w * 0.045,
+                ),
+              );
+          }
+        case _Art.page:
+          if (layer == 1) {
+            p.addRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromLTWH(w * 0.2, h * 0.12, w * 0.6, h * 0.76),
+                const Radius.circular(18),
               ),
-            ],
+            );
+          } else {
+            p
+              ..addRRect(
+                RRect.fromRectAndRadius(
+                  Rect.fromLTWH(w * 0.28, h * 0.22, w * 0.44, h * 0.26),
+                  const Radius.circular(10),
+                ),
+              )
+              ..moveTo(w * 0.32, h * 0.42)
+              ..lineTo(w * 0.42, h * 0.33)
+              ..lineTo(w * 0.52, h * 0.41)
+              ..lineTo(w * 0.58, h * 0.36)
+              ..lineTo(w * 0.68, h * 0.44);
+            for (var i = 0; i < 3; i++) {
+              p
+                ..moveTo(w * 0.28, h * (0.58 + i * 0.09))
+                ..lineTo(w * (i == 2 ? 0.56 : 0.72), h * (0.58 + i * 0.09));
+            }
+          }
+        case _Art.days:
+          if (layer == 1) {
+            for (var i = 0; i < 3; i++) {
+              p.addRRect(
+                RRect.fromRectAndRadius(
+                  Rect.fromLTWH(
+                    w * 0.12,
+                    h * (0.14 + i * 0.26),
+                    w * 0.76,
+                    h * 0.2,
+                  ),
+                  const Radius.circular(14),
+                ),
+              );
+            }
+          } else {
+            for (var i = 0; i < 3; i++) {
+              p
+                ..addOval(
+                  Rect.fromCircle(
+                    center: Offset(w * 0.22, h * (0.24 + i * 0.26)),
+                    radius: 8,
+                  ),
+                )
+                ..moveTo(w * 0.32, h * (0.24 + i * 0.26))
+                ..lineTo(w * (0.62 + i * 0.06), h * (0.24 + i * 0.26));
+            }
+          }
+      }
+    }
+    for (final m in p.computeMetrics()) {
+      canvas.drawPath(m.extractPath(0, m.length * t), stroke);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ArtLayer old) =>
+      old.t != t || old.color != color || old.art != art;
+}
+
+/// Reminder pills (ink when on) and "Don't show this again", on lime.
+class _ReminderChoices extends StatelessWidget {
+  const _ReminderChoices({
+    required this.value,
+    required this.dontShow,
+    required this.onChanged,
+    required this.onDontShow,
+  });
+
+  final ReminderSettings value;
+  final bool dontShow;
+  final ValueChanged<ReminderSettings> onChanged;
+  final ValueChanged<bool> onDontShow;
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = AppColors.onAccent;
+    Widget pill(String label, bool on, ValueChanged<bool> set) => Semantics(
+      toggled: on,
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: Press(
+        child: Material(
+          color: on ? AppColors.inkCard : Colors.transparent,
+          shape: StadiumBorder(side: BorderSide(color: ink, width: 1.5)),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              set(!on);
+            },
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      on ? Icons.check_rounded : Icons.add_rounded,
+                      size: 18,
+                      color: on ? AppColors.accent : ink,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      label,
+                      style: OdysseyType.sans(
+                        15,
+                        color: on ? AppColors.onInkCard : ink,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
           ),
         ),
       ),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: AppSpace.s,
+          runSpacing: AppSpace.s,
+          children: [
+            pill(
+              'After each travel day',
+              value.afterEachDay,
+              (v) => onChanged(value.copyWith(afterEachDay: v)),
+            ),
+            pill(
+              'When a trip ends',
+              value.whenTripEnds,
+              (v) => onChanged(value.copyWith(whenTripEnds: v)),
+            ),
+            pill(
+              'Unfinished drafts',
+              value.drafts,
+              (v) => onChanged(value.copyWith(drafts: v)),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpace.m),
+        MergeSemantics(
+          child: InkWell(
+            onTap: () => onDontShow(!dontShow),
+            borderRadius: BorderRadius.circular(AppRadius.input),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Row(
+                children: [
+                  Checkbox(
+                    value: dontShow,
+                    onChanged: (v) => onDontShow(v ?? false),
+                    fillColor: WidgetStateProperty.resolveWith(
+                      (s) => s.contains(WidgetState.selected)
+                          ? AppColors.inkCard
+                          : Colors.transparent,
+                    ),
+                    checkColor: AppColors.accent,
+                    side: BorderSide(color: ink, width: 1.5),
+                  ),
+                  Text(
+                    'Don\'t show this tour again',
+                    style: OdysseyType.sans(15, color: ink),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

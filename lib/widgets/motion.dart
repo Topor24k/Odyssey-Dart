@@ -1,6 +1,10 @@
 import 'dart:math' as math;
 
+import 'package:flutter/cupertino.dart' show CupertinoPageRoute;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+
+import '../theme/odyssey_theme.dart';
 
 /// Fades and lifts its child in the first time it appears, staggered by
 /// [index] so lists settle in one after another.
@@ -36,6 +40,8 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    // Respect the phone's "reduce motion" setting.
+    if (MediaQuery.disableAnimationsOf(context)) return widget.child;
     return AnimatedBuilder(
       animation: _curve,
       child: widget.child,
@@ -101,7 +107,8 @@ class _PopState extends State<Pop> with SingleTickerProviderStateMixin {
       ScaleTransition(scale: _scale, child: widget.child);
 }
 
-/// Sinks its child slightly while a finger is down on it.
+/// Everything tappable: sinks to 96% under a finger and springs back with
+/// a slight overshoot when released.
 class Press extends StatefulWidget {
   const Press({super.key, required this.child, this.enabled = true});
 
@@ -112,50 +119,42 @@ class Press extends StatefulWidget {
   State<Press> createState() => _PressState();
 }
 
-class _PressState extends State<Press> {
-  bool _down = false;
+class _PressState extends State<Press> with SingleTickerProviderStateMixin {
+  late final _c = AnimationController.unbounded(vsync: this, value: 1);
 
-  void _set(bool down) {
-    if (widget.enabled && down != _down) setState(() => _down = down);
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _down() {
+    if (!widget.enabled || AppMotion.reduced(context)) return;
+    _c.animateTo(0.96, duration: AppMotion.micro, curve: Curves.easeOut);
+  }
+
+  void _up() {
+    if (!widget.enabled) return;
+    _c.animateWith(SpringSimulation(AppMotion.press, _c.value, 1, 0));
   }
 
   @override
   Widget build(BuildContext context) {
     return Listener(
-      onPointerDown: (_) => _set(true),
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      child: AnimatedScale(
-        scale: _down ? 0.97 : 1,
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
+      onPointerDown: (_) => _down(),
+      onPointerUp: (_) => _up(),
+      onPointerCancel: (_) => _up(),
+      child: AnimatedBuilder(
+        animation: _c,
+        builder: (context, child) =>
+            Transform.scale(scale: _c.value, child: child),
         child: widget.child,
       ),
     );
   }
 }
 
-/// A page that fades and rises into place; shared [Hero] images fly
-/// between the two screens.
-Route<T> softRoute<T>(WidgetBuilder builder) => PageRouteBuilder<T>(
-  transitionDuration: const Duration(milliseconds: 420),
-  reverseTransitionDuration: const Duration(milliseconds: 320),
-  pageBuilder: (context, _, _) => builder(context),
-  transitionsBuilder: (context, animation, _, child) {
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Curves.easeOutCubic,
-      reverseCurve: Curves.easeInCubic,
-    );
-    return FadeTransition(
-      opacity: curved,
-      child: SlideTransition(
-        position: Tween(
-          begin: const Offset(0, 0.04),
-          end: Offset.zero,
-        ).animate(curved),
-        child: child,
-      ),
-    );
-  },
-);
+/// A page that slides in from the edge and can be swiped back from it.
+/// Shared [Hero] elements travel between the two screens.
+Route<T> softRoute<T>(WidgetBuilder builder) =>
+    CupertinoPageRoute<T>(builder: builder);

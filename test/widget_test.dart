@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:odyssey/auth/validators.dart';
 import 'package:odyssey/data/app_store.dart';
@@ -7,11 +8,16 @@ import 'package:odyssey/data/intro_prefs.dart';
 import 'package:odyssey/data/models.dart';
 import 'package:odyssey/data/photo_credits.dart';
 import 'package:odyssey/data/sample.dart';
+import 'package:odyssey/theme/odyssey_theme.dart';
 import 'package:odyssey/widgets/kit.dart';
 import 'package:odyssey/widgets/photo.dart';
+import 'package:odyssey/widgets/rich_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  SharedPreferences.setMockInitialValues({});
+
   group('Email', () {
     test('accepts well-formed addresses', () {
       expect(validateEmail('kayeen@example.com'), isNull);
@@ -55,53 +61,43 @@ void main() {
     final store = AppStore.instance;
 
     test('every reference resolves', () {
-      for (final post in Sample.posts) {
-        store.person(post.authorId);
-        if (post is InvitePost) store.event(post.eventId);
+      for (final s in Sample.stories) {
+        s.writerIds.forEach(store.person);
       }
-      for (final e in Sample.events) {
-        store.person(e.hostId);
-        e.attendeeIds.forEach(store.person);
-        expect(e.attendeeIds.length + 1, lessThan(e.capacity));
+      for (final p in Sample.plans) {
+        store.person(p.authorId);
+        p.companionIds.forEach(store.person);
+        expect(p.days, isNotEmpty, reason: p.id);
       }
-      for (final s in Sample.mapStories) {
-        store.person(s.authorId);
+      for (final item in Sample.schedule) {
+        item.peopleIds.forEach(store.person);
+      }
+      for (final e in Sample.comments.entries) {
+        expect(store.post(e.key), isNotNull, reason: e.key);
+        for (final c in e.value) {
+          store.person(c.authorId);
+        }
       }
     });
 
     test('ids are unique', () {
-      expect(Sample.posts.map((p) => p.id).toSet().length, Sample.posts.length);
-      expect(
-        Sample.events.map((e) => e.id).toSet().length,
-        Sample.events.length,
-      );
-      expect(
-        Sample.journal.map((e) => e.id).toSet().length,
-        Sample.journal.length,
-      );
-    });
-
-    test('journal entries point at real posts and pins', () {
-      for (final e in Sample.journal) {
-        expect(e.shared, e.postId != null || e.pinId != null, reason: e.id);
-        if (e.postId != null) {
-          expect(Sample.posts.where((p) => p.id == e.postId), hasLength(1));
-        }
-        if (e.pinId != null) {
-          expect(Sample.mapStories.where((s) => s.id == e.pinId), hasLength(1));
-        }
-      }
+      Iterable<String> ids(Iterable<String> all) => all;
+      final all = [
+        ...ids(Sample.stories.map((s) => s.id)),
+        ...ids(Sample.plans.map((p) => p.id)),
+        ...ids(Sample.schedule.map((s) => s.id)),
+        for (final p in Sample.plans) ...p.days.map((d) => d.id),
+        for (final p in Sample.plans) ...p.stops.map((s) => s.id),
+      ];
+      expect(all.toSet().length, all.length);
     });
 
     test('every photo has a file and a credit', () {
       final used = <Photo>{
         ...Photos.covers,
         for (final p in Sample.people) p.cover,
-        for (final p in Sample.posts.whereType<StoryPost>()) ...p.photos,
-        for (final e in Sample.events) e.photo,
-        for (final s in Sample.mapStories) s.photo,
-        for (final p in Sample.plans) ?p.photo,
-        for (final e in Sample.journal) ...e.photos,
+        for (final s in Sample.stories) ...s.photos,
+        for (final p in Sample.plans) ...[p.cover, ...p.photos],
       };
       final credited = {for (final c in photoCredits) c.photo};
       for (final photo in used) {
@@ -112,229 +108,287 @@ void main() {
         );
         expect(credited, contains(photo.name));
       }
-      for (final name in credited) {
-        expect(File('assets/photos/$name.jpg').existsSync(), isTrue);
-      }
     });
   });
 
-  group('Journal', () {
+  group('Stories', () {
     final store = AppStore.instance;
 
-    test('a private entry stays out of Moments until you share it', () {
-      final before = store.posts.length;
-      final entry = store.write(
-        kind: EntryKind.story,
-        title: 'Quiet morning',
-        paragraphs: const ['Mist on the river.'],
-        place: 'Pakbeng, Laos',
-        photos: const [Photos.pakbengBoats, Photos.mekongSunset],
-        share: false,
-      );
-      expect(store.journal.first.id, entry.id);
-      expect(store.posts.length, before);
-      expect(store.entry(entry.id)!.shared, isFalse);
+    Story draft(String id) => Story(
+      id: id,
+      authorId: 'me',
+      title: 'Test story',
+      subtitle: 'A line',
+      cover: Photos.lanHa,
+      blocks: const [
+        TextBlock('Hello **road**.'),
+        ImageBlock(Photos.trangAn, caption: 'Boats'),
+        TextBlock('More *words*.'),
+      ],
+      place: 'Cát Bà',
+      point: store.home,
+      createdAt: DateTime.now(),
+      published: false,
+    );
 
-      store.shareEntry(entry.id);
-      final shared = store.entry(entry.id)!;
-      expect(shared.shared, isTrue);
-      expect(store.posts.first.id, shared.postId);
-      final post = store.posts.first as StoryPost;
-      expect(post.title, 'Quiet morning');
-      expect(post.photos, hasLength(2));
+    test('a draft stays off the feed until it is published', () {
+      store.saveStory(draft('s-test'));
+      expect(store.myStories.map((s) => s.id), contains('s-test'));
+      expect(store.feed.map((p) => p.id), isNot(contains('s-test')));
+
+      store.saveStory(
+        store
+            .story('s-test')!
+            .copyWith(published: true, postedAt: DateTime.now()),
+      );
+      expect(store.feed.first.id, 's-test');
+      expect(store.publishedStories.map((s) => s.id), contains('s-test'));
     });
 
-    test('a shared note becomes a text post, with or without a photo', () {
-      final entry = store.write(
-        kind: EntryKind.note,
-        paragraphs: const ['Fuel up at Mae Malai.'],
-        place: 'Pai, Thailand',
-      );
-      expect(entry.shared, isTrue);
-      expect((store.posts.first as TextPost).photo, isNull);
-
-      store.write(
-        kind: EntryKind.note,
-        paragraphs: const ['Sunset from the canyon.'],
-        place: 'Pai, Thailand',
-        photos: const [Photos.paiCanyon],
-      );
-      expect((store.posts.first as TextPost).photo, Photos.paiCanyon);
+    test('photos sit where they were placed, after the cover', () {
+      final s = draft('s-photos');
+      expect(s.photos, [Photos.lanHa, Photos.trangAn]);
+      expect(s.plainText, 'Hello road.\n\nMore words.');
     });
 
-    test('deleting an entry takes its post off Moments', () {
-      final entry = store.write(
-        kind: EntryKind.note,
-        paragraphs: const ['Delete me.'],
-        place: 'Hà Nội, Vietnam',
-      );
-      expect(store.post(entry.postId!), isNotNull);
-      store.deleteEntry(entry.id);
-      expect(store.entry(entry.id), isNull);
-      expect(store.post(entry.postId!), isNull);
+    test('a deleted story can be put back', () {
+      store.saveStory(draft('s-delete'));
+      final removed = store.deleteStory('s-delete');
+      expect(store.story('s-delete'), isNull);
+      store.saveStory(removed!);
+      expect(store.story('s-delete'), isNotNull);
     });
 
-    test('pinning a story keeps it in the journal too', () {
-      store.pinStory(
-        MapStory(
-          id: 'm-test',
-          authorId: 'me',
-          title: 'Test pin',
-          note: 'Here.',
-          place: 'Hội An, Vietnam',
-          point: store.home,
-          photo: Photos.hoiAnStreet,
-          likes: 0,
-          ago: 'Just now',
-        ),
-      );
-      final pinned = store.journal.firstWhere((e) => e.pinId == 'm-test');
-      expect(pinned.kind, EntryKind.pin);
-      expect(pinned.shared, isTrue);
+    test('a collaborator sees the story among their own', () {
+      expect(store.myStories.map((s) => s.id), contains('s-hoian'));
+    });
+  });
+
+  group('Bold and italic', () {
+    test('reading hides the marks and keeps the style', () {
+      const base = TextStyle();
+      final spans = emphasisSpans('A **big** and *soft* day', base);
+      final texts = [for (final s in spans) (s as TextSpan).text];
+      expect(texts, ['A ', 'big', ' and ', 'soft', ' day']);
+      expect((spans[1] as TextSpan).style!.fontWeight, FontWeight.w700);
+      expect((spans[3] as TextSpan).style!.fontStyle, FontStyle.italic);
+    });
+
+    test('the toolbar wraps and unwraps a selection', () {
+      final c = EmphasisController(text: 'It never cleared.');
+      c.selection = const TextSelection(baseOffset: 3, extentOffset: 8);
+      c.toggle('**');
+      expect(c.text, 'It **never** cleared.');
+      c.toggle('**');
+      expect(c.text, 'It never cleared.');
+      c.selection = const TextSelection.collapsed(offset: 0);
+      c.toggle('*');
+      expect(c.text, '**It never cleared.');
+      expect(c.selection.baseOffset, 1);
+    });
+  });
+
+  group('Plans', () {
+    final store = AppStore.instance;
+
+    TripPlan fresh() => store.createPlan(
+      title: 'Test trip',
+      start: DateTime.now().add(const Duration(days: 30)),
+      dayCount: 3,
+      cover: Photos.lanHa,
+    );
+
+    Stop stop(String id, int minutes) =>
+        Stop(id: id, name: id, minutes: minutes, point: store.home);
+
+    test('moving the start moves every day with it', () {
+      final p = fresh();
+      final later = p.start.add(const Duration(days: 5));
+      store.movePlanStart(p.id, later);
+      final moved = store.plan(p.id)!;
+      expect(moved.dateOf(0), later);
+      expect(moved.dateOf(2), later.add(const Duration(days: 2)));
+    });
+
+    test('moving a day renumbers it and gives it the new date', () {
+      final p = fresh();
+      store.addStop(p.id, 2, stop('last-day-stop', 600));
+      store.moveDay(p.id, 2, 0);
+      final moved = store.plan(p.id)!;
+      expect(moved.days.first.stops.single.id, 'last-day-stop');
+      expect(moved.dateOf(0), p.start);
+    });
+
+    test('stops keep time order and can move between days', () {
+      final p = fresh();
+      store.addStop(p.id, 0, stop('b', 14 * 60));
+      store.addStop(p.id, 0, stop('a', 8 * 60));
+      expect(store.plan(p.id)!.days[0].stops.map((s) => s.id), ['a', 'b']);
+      store.saveStop(p.id, 1, stop('b', 9 * 60));
+      final moved = store.plan(p.id)!;
+      expect(moved.days[0].stops.map((s) => s.id), ['a']);
+      expect(moved.days[1].stops.map((s) => s.id), ['b']);
+      store.removeStop(p.id, 'a');
+      expect(store.plan(p.id)!.days[0].stops, isEmpty);
+    });
+
+    test('days are written up from their date, posted after the last', () {
+      final hanoi = store.plan('tp-hanoi')!; // Day 2 is today.
+      final now = DateTime.now();
+      expect(hanoi.canDocument(0, now), isTrue);
+      expect(hanoi.canDocument(1, now), isTrue);
+      expect(hanoi.canPost(now), isTrue);
+      final hagiang = store.plan('tp-hagiang')!; // Starts in two days.
+      expect(hagiang.canDocument(0, now), isFalse);
+      expect(hagiang.canPost(now), isFalse);
+      expect(hagiang.stage(now), PlanStage.upcoming);
+    });
+
+    test('a posted plan is on the feed and can no longer change', () {
+      final p = store.plan('tp-ninhbinh')!;
+      store.documentDay(p.id, 1, note: 'Bikes in Tam Cốc.', photos: const []);
+      store.postPlan(p.id);
+      final posted = store.plan(p.id)!;
+      expect(posted.posted, isTrue);
+      expect(store.feed.first.id, p.id);
+      store.editPlan(p.id, title: 'Changed');
+      expect(store.plan(p.id)!.title, 'Ninh Bình Weekend');
+    });
+
+    test('copying a plan takes the route, not the photos or notes', () {
+      final copy = store.copyPlan('tp-maehongson');
+      final source = store.plan('tp-maehongson')!;
+      expect(copy.authorId, 'me');
+      expect(copy.posted, isFalse);
+      expect(copy.stops.length, source.stops.length);
+      expect(copy.photos, isEmpty);
+      expect(copy.days.every((d) => d.note.isEmpty), isTrue);
+      expect(copy.start.isAfter(DateTime.now()), isTrue);
     });
   });
 
   group('Schedule', () {
     final store = AppStore.instance;
 
-    test('today mixes your plans with joined events, earliest first', () {
-      final items = store.itemsOn(Sample.today);
-      expect(items.map((i) => i.title), contains('Pack for Hà Giang'));
-      expect(items.where((i) => i.eventId == 'e-coffee'), hasLength(1));
-      for (var i = 1; i < items.length; i++) {
-        expect(items[i].start.isBefore(items[i - 1].start), isFalse);
-      }
+    test('upcoming starts today; the past is in the archive', () {
+      final today = store.today;
+      expect(store.upcoming.every((s) => !s.start.isBefore(today)), isTrue);
+      expect(store.archive().every((s) => s.start.isBefore(today)), isTrue);
+      expect(store.archive().map((s) => s.id), contains('sc-duonglam'));
     });
 
-    test('joining an expedition puts each of its days on the schedule', () {
-      final ride = store.event('e-highpass');
-      expect(store.isJoined(ride.id), isFalse);
-      store.toggleJoin(ride.id);
-      for (var d = 0; d < ride.dayCount; d++) {
-        final day = ride.start.add(Duration(days: d));
-        expect(
-          store.itemsOn(day).where((i) => i.eventId == ride.id),
-          hasLength(1),
-          reason: 'day ${d + 1}',
-        );
-      }
-      expect(
-        store
-            .itemsOn(ride.start.add(Duration(days: ride.dayCount)))
-            .where((i) => i.eventId == ride.id),
-        isEmpty,
-      );
-      store.toggleJoin(ride.id);
-      expect(
-        store.itemsOn(ride.start).where((i) => i.eventId == ride.id),
-        isEmpty,
-      );
+    test('the archive can be searched by place or friend', () {
+      expect(store.archive('sơn tây').map((s) => s.id), ['sc-duonglam']);
+      expect(store.archive('hana').map((s) => s.id), contains('sc-cooking'));
+      expect(store.archive('nowhere at all'), isEmpty);
     });
 
-    test('added plans land on their day', () {
-      final day = Sample.today.add(const Duration(days: 30));
-      store.addPlan(
-        PlanItem(
-          id: 'test-plan',
-          title: 'Night market',
-          kind: PlanKind.food,
-          start: day.add(const Duration(hours: 19)),
-          length: const Duration(hours: 2),
-          place: 'Somewhere',
+    test('something that did not happen can be moved, or done again', () {
+      final when = store.today.add(const Duration(days: 2, hours: 9));
+      store.moveScheduleItem('sc-westlake', when);
+      expect(store.upcoming.map((s) => s.id), contains('sc-westlake'));
+
+      final again = store.repeatScheduleItem('sc-cooking', when);
+      expect(store.scheduleItem('sc-cooking'), isNotNull);
+      expect(store.scheduleItem(again.id)!.start, when);
+    });
+
+    test('plan days show on their dates', () {
+      final hagiang = store.plan('tp-hagiang')!;
+      final days = store.planDaysOn(hagiang.dateOf(1));
+      expect(days.any((d) => d.$1.id == hagiang.id && d.$2 == 1), isTrue);
+    });
+  });
+
+  group('Reactions, comments and saves', () {
+    final store = AppStore.instance;
+
+    test('one reaction each, and it can be changed or taken back', () {
+      final before = store.totalReactions('s-rinjani');
+      store.react('s-rinjani', Reaction.inspired);
+      expect(store.totalReactions('s-rinjani'), before + 1);
+      store.react('s-rinjani', Reaction.wow);
+      expect(store.totalReactions('s-rinjani'), before + 1);
+      store.react('s-rinjani', null);
+      expect(store.totalReactions('s-rinjani'), before);
+    });
+
+    test('comments and saves', () {
+      store.addComment('s-pakbeng', 'Beautiful.');
+      expect(store.comments('s-pakbeng').last.text, 'Beautiful.');
+      store.toggleSave('s-pakbeng');
+      expect(store.isSaved('s-pakbeng'), isTrue);
+    });
+  });
+
+  group('Reminders', () {
+    final store = AppStore.instance;
+
+    test('nudges follow the reminder settings', () {
+      store.setReminders(const ReminderSettings());
+      final kinds = store.nudges.map((n) => n.kind).toSet();
+      expect(kinds, contains(NudgeKind.documentDay));
+      expect(kinds, contains(NudgeKind.finishDraft));
+
+      store.setReminders(
+        const ReminderSettings(
+          afterEachDay: false,
+          whenTripEnds: false,
+          drafts: false,
         ),
       );
-      expect(store.itemsOn(day).single.title, 'Night market');
+      expect(store.nudges, isEmpty);
+      store.setReminders(const ReminderSettings());
+    });
+
+    test('a dismissed nudge stays dismissed', () {
+      final first = store.nudges.first;
+      store.dismissNudge(first.id);
+      expect(store.nudges.map((n) => n.id), isNot(contains(first.id)));
     });
   });
 
-  group('Plans and joined events', () {
-    final store = AppStore.instance;
+  group('Lime & Ink tokens', () {
+    double ratio(Color a, Color b) {
+      final la = a.computeLuminance(), lb = b.computeLuminance();
+      final hi = la > lb ? la : lb, lo = la > lb ? lb : la;
+      return (hi + 0.05) / (lo + 0.05);
+    }
 
-    test('a plan can be written up only once you have been', () {
-      final past = store.plan('pl-duonglam')!;
-      final ahead = store.plan('pl-pass')!;
-      expect(store.canWriteUp(past), isTrue);
-      expect(store.canWriteUp(ahead), isFalse);
-    });
+    for (final (name, p) in [('light', lightPalette), ('dark', darkPalette)]) {
+      test('$name: text pairs meet WCAG AA', () {
+        expect(ratio(p.foreground, p.background), greaterThanOrEqualTo(4.5));
+        expect(ratio(p.foreground, p.surface), greaterThanOrEqualTo(4.5));
+        expect(ratio(p.body, p.surface), greaterThanOrEqualTo(4.5));
+        expect(ratio(p.muted, p.background), greaterThanOrEqualTo(4.5));
+        expect(ratio(p.muted, p.surface), greaterThanOrEqualTo(4.5));
+        expect(ratio(p.foreground, p.surface2), greaterThanOrEqualTo(4.5));
+        expect(ratio(p.onAccent, p.accent), greaterThanOrEqualTo(4.5));
+        expect(ratio(p.onInkCard, p.inkCard), greaterThanOrEqualTo(4.5));
+        expect(ratio(p.inkMuted, p.inkCard), greaterThanOrEqualTo(4.5));
+        expect(ratio(p.accent, p.inkCard), greaterThanOrEqualTo(4.5));
+      });
 
-    test(
-      'writing up a plan links it, and removing the plan keeps the entry',
-      () {
-        final plan = store.plan('pl-duonglam')!;
-        final entry = store.write(
-          kind: EntryKind.story,
-          title: 'Laterite walls',
-          paragraphs: const ['The village is built from the hill itself.'],
-          place: plan.place,
-          photos: const [Photos.vanMieu],
-          share: false,
-          from: plan,
-        );
-        expect(store.plan(plan.id)!.journalId, entry.id);
-        expect(entry.date, plan.start);
+      test('$name: input borders and icons meet 3:1', () {
+        expect(ratio(p.input, p.surface), greaterThanOrEqualTo(3));
+        expect(ratio(p.input, p.background), greaterThanOrEqualTo(3));
+      });
+    }
 
-        store.removePlan(plan.id);
-        expect(store.plan(plan.id), isNull);
-        expect(store.entry(entry.id), isNotNull);
-      },
-    );
-
-    test('deleting a written-up entry frees the plan to be written again', () {
-      final plan = store.plan('pl-trangan')!;
-      expect(plan.journalId, 'j-trangan');
-      store.deleteEntry('j-trangan');
-      expect(store.plan(plan.id)!.journalId, isNull);
-    });
-
-    test('taking an upcoming event off the schedule leaves it', () {
-      store.toggleJoin('e-angkor');
-      expect(store.isJoined('e-angkor'), isTrue);
-      expect(store.removeEventFromSchedule('e-angkor'), isTrue);
-      expect(store.isJoined('e-angkor'), isFalse);
-    });
-
-    test('a past event leaves the calendar but stays attended', () {
-      final sketch = store.event('e-sketch');
-      expect(store.attended(sketch), isTrue);
-      final day = sketch.start;
+    test('lime is never used as text on the light canvas', () {
       expect(
-        store.itemsOn(day).where((i) => i.eventId == sketch.id),
-        isNotEmpty,
+        ratio(lightPalette.accent, lightPalette.background),
+        lessThan(4.5),
+        reason: 'Lime fails on light, which is why it is only a fill there.',
       );
-
-      expect(store.removeEventFromSchedule(sketch.id), isFalse);
-      expect(store.itemsOn(day).where((i) => i.eventId == sketch.id), isEmpty);
-      expect(store.attended(sketch), isTrue);
-      expect(store.attendedEvents, contains(sketch));
-
-      store.toggleJoin(sketch.id); // Can't leave something that's over.
-      expect(store.isJoined(sketch.id), isTrue);
-    });
-  });
-
-  group('Feed and friends', () {
-    final store = AppStore.instance;
-
-    test('new posts go to the top and likes count once', () {
-      const post = TextPost(
-        id: 'test-post',
-        authorId: 'me',
-        ago: 'Just now',
-        text: 'Hello road',
-      );
-      store.addPost(post);
-      expect(store.posts.first.id, 'test-post');
-      store.toggleLike(post.id);
-      expect(store.likesOf(post), 1);
-      store.toggleLike(post.id);
-      expect(store.likesOf(post), 0);
     });
 
-    testWidgets('a friend request is accepted a moment later', (tester) async {
-      store.addFriend('p-lea');
-      expect(store.statusOf('p-lea'), FriendStatus.requested);
-      await tester.pump(const Duration(seconds: 2));
-      expect(store.statusOf('p-lea'), FriendStatus.friends);
+    test('text sizes snap to the type scale', () {
+      expect(OdysseyType.sans(14).fontSize, 13);
+      expect(OdysseyType.sans(16).fontSize, 15);
+      expect(OdysseyType.sans(18).fontSize, 17);
+      expect(OdysseyType.sans(9).fontSize, 12);
+      expect(OdysseyType.display(30).fontSize, 32);
     });
   });
 

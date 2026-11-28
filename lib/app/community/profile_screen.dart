@@ -5,11 +5,15 @@ import '../../auth/auth_screen.dart';
 import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../theme/odyssey_theme.dart';
+import '../../theme/theme_host.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/photo.dart';
+import '../../widgets/ui.dart';
 import '../routes.dart';
+import '../shared/interactions.dart';
+import 'reminder_settings.dart';
 
-/// A wayfarer's profile — or yours, with Edit profile and Sign out.
+/// A traveller's profile — or yours, with your settings grouped below.
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, required this.person});
 
@@ -21,17 +25,25 @@ class ProfileScreen extends StatefulWidget {
 
 class _ProfileScreenState extends State<ProfileScreen> {
   final _store = AppStore.instance;
+  final _themeSwitch = GlobalKey();
   int _tab = 0;
 
   bool get _isMe => widget.person.id == 'me';
 
-  void _soon(String what) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('$what is coming soon.')));
+  void _setDark(bool value) {
+    final box = _themeSwitch.currentContext?.findRenderObject() as RenderBox?;
+    final from = box?.localToGlobal(box.size.center(Offset.zero));
+    ThemeHost.of(context).setDark(value, from: from);
   }
 
-  void _signOut() {
+  Future<void> _signOut() async {
+    final ok = await confirmAction(
+      context,
+      title: 'Sign out?',
+      body: 'You can sign back in any time. Your drafts on this phone stay.',
+      action: 'Sign out',
+    );
+    if (!ok || !mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(builder: (_) => const AuthScreen()),
       (_) => false,
@@ -40,190 +52,220 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
-      child: Scaffold(
-        body: ListenableBuilder(
-          listenable: _store,
-          builder: (context, _) {
-            final person = _isMe ? _store.me : widget.person;
-            final stories = _store.posts
-                .whereType<StoryPost>()
-                .where((p) => p.authorId == person.id)
-                .toList();
-            final pins = _store.mapStories
-                .where((s) => s.authorId == person.id)
-                .toList();
-            return CustomScrollView(
-              slivers: [
-                SliverToBoxAdapter(child: _Cover(person: person)),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          person.name,
-                          style: OdysseyType.display(
-                            32,
-                            color: AppColors.ink,
-                            weight: FontWeight.w500,
+    return Scaffold(
+      body: ListenableBuilder(
+        listenable: _store,
+        builder: (context, _) {
+          final person = _isMe ? _store.me : widget.person;
+          final stories = _store.publishedStories
+              .where((s) => s.writerIds.contains(person.id))
+              .toList();
+          final plans = (_isMe ? _store.myPlans : _store.postedPlans)
+              .where((p) => p.authorId == person.id)
+              .toList();
+          return CustomScrollView(
+            slivers: [
+              SliverToBoxAdapter(child: _Cover(person: person)),
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpace.screen,
+                  AppSpace.m,
+                  AppSpace.screen,
+                  0,
+                ),
+                sliver: SliverList.list(
+                  children: [
+                    Text(
+                      person.name,
+                      style: OdysseyType.display(32, weight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: AppSpace.xs),
+                    Text(
+                      '${person.handle} · ${person.base}',
+                      style: OdysseyType.sans(15, color: AppColors.muted),
+                    ),
+                    const SizedBox(height: AppSpace.m),
+                    Text(
+                      person.bio,
+                      style: OdysseyType.sans(
+                        15,
+                        color: AppColors.body,
+                        height: 1.5,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpace.l),
+                    if (!_isMe)
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: FriendButton(person),
+                      ),
+                  ],
+                ),
+              ),
+              if (_isMe)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpace.screen,
+                    0,
+                    AppSpace.screen,
+                    0,
+                  ),
+                  sliver: SliverList.list(
+                    children: [
+                      _Group(
+                        title: 'Your travels',
+                        rows: [
+                          _Row(
+                            icon: Icons.auto_stories_outlined,
+                            label: 'Stories',
+                            value: '${stories.length} published',
+                            onTap: () => openStories(context),
                           ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          '${person.handle} · ${person.base}',
-                          style: OdysseyType.sans(13, color: AppColors.muted),
-                        ),
-                        const SizedBox(height: 10),
-                        StatusPill(
-                          person.style,
-                          icon: Icons.explore_outlined,
-                          background: AppColors.sage,
-                          foreground: AppColors.sageInk,
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          person.bio,
-                          style: OdysseyType.sans(
-                            14.5,
-                            color: AppColors.body,
-                            height: 1.5,
+                          _Row(
+                            icon: Icons.route_outlined,
+                            label: 'Plans',
+                            value: '${plans.length}',
+                            onTap: () => openPlans(context),
                           ),
-                        ),
-                        const SizedBox(height: 18),
-                        AppCard(
-                          padding: const EdgeInsets.symmetric(vertical: 14),
-                          child: Row(
-                            children: [
-                              _Stat('${person.stories}', 'Stories'),
-                              _Stat('${person.trips}', 'Trips'),
-                              _Stat('${person.friends}', 'Friends'),
-                            ],
+                          _Row(
+                            icon: Icons.insights_rounded,
+                            label: 'Insights',
+                            onTap: () => openInsights(context),
                           ),
-                        ),
-                        const SizedBox(height: 14),
-                        Row(
-                          children: _isMe
-                              ? [
-                                  Expanded(
-                                    child: _Button(
-                                      label: 'Edit profile',
-                                      icon: Icons.edit_outlined,
-                                      onTap: () => _soon('Editing profiles'),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: _Button(
-                                      label: 'Sign out',
-                                      icon: Icons.logout,
-                                      dark: true,
-                                      onTap: _signOut,
-                                    ),
-                                  ),
-                                ]
-                              : [
-                                  FriendButton(person),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: _Button(
-                                      label: 'Message',
-                                      icon: Icons.chat_bubble_outline,
-                                      onTap: () => _soon('Messaging'),
-                                    ),
-                                  ),
-                                ],
-                        ),
-                        if (_isMe) ...[
-                          const SizedBox(height: 14),
-                          _LinkRow(
-                            icon: Icons.menu_book_outlined,
-                            label: 'Your journal',
-                            detail: '${_store.journal.length} entries',
-                            onTap: () {
-                              _store.tab.value = 3;
-                              Navigator.of(context)
-                                  .popUntil((route) => route.isFirst);
-                            },
+                        ],
+                      ),
+                      _Group(
+                        title: 'Preferences',
+                        rows: [
+                          _Row(
+                            icon: Icons.dark_mode_outlined,
+                            label: 'Dark mode',
+                            trailing: KeyedSubtree(
+                              key: _themeSwitch,
+                              child: SpringSwitch(
+                                value: AppColors.isDark,
+                                onChanged: _setDark,
+                              ),
+                            ),
+                            onTap: () => _setDark(!AppColors.isDark),
                           ),
-                          const SizedBox(height: 8),
-                          _LinkRow(
-                            icon: Icons.festival_outlined,
-                            label: 'Joined events',
-                            detail: '${_store.attendedEvents.length} attended',
-                            onTap: () {
-                              _store.eventsFilter.value = 3;
-                              _store.tab.value = 4;
-                              Navigator.of(context)
-                                  .popUntil((route) => route.isFirst);
-                            },
+                          _Row(
+                            icon: Icons.notifications_none_rounded,
+                            label: 'Reminders',
+                            value: _reminderSummary(),
+                            onTap: () => showReminderSettings(context),
                           ),
-                          const SizedBox(height: 8),
-                          _LinkRow(
+                        ],
+                      ),
+                      _Group(
+                        title: 'About',
+                        rows: [
+                          _Row(
                             icon: Icons.photo_camera_outlined,
                             label: 'Photo credits',
-                            detail: 'Wikimedia Commons',
+                            value: 'Wikimedia Commons',
                             onTap: () => openPhotoCredits(context),
                           ),
                         ],
-                        const SizedBox(height: 24),
-                        Segmented(
-                          options: [
-                            'Stories (${stories.length})',
-                            'Pins (${pins.length})',
-                          ],
-                          selected: _tab,
-                          onChanged: (i) => setState(() => _tab = i),
-                        ),
-                        const SizedBox(height: 14),
+                      ),
+                      _Group(
+                        title: 'Account',
+                        rows: [
+                          _Row(
+                            icon: Icons.edit_outlined,
+                            label: 'Edit profile',
+                            value: 'Coming soon',
+                            onTap: () => toast(
+                              context,
+                              'Editing profiles is coming soon.',
+                            ),
+                          ),
+                          _Row(
+                            icon: Icons.logout_rounded,
+                            label: 'Sign out',
+                            danger: true,
+                            onTap: _signOut,
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                )
+              else ...[
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpace.screen,
+                    AppSpace.s,
+                    AppSpace.screen,
+                    AppSpace.l,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: SegmentedControl(
+                      options: [
+                        'Stories · ${stories.length}',
+                        'Plans · ${plans.length}',
                       ],
+                      selected: _tab,
+                      onChanged: (i) => setState(() => _tab = i),
                     ),
                   ),
                 ),
-                if ((_tab == 0 ? stories.length : pins.length) == 0)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.all(28),
-                      child: Center(
-                        child: Musing(
-                          _isMe
-                              ? 'Your first story\nis out there.'
-                              : 'Nothing here yet.',
-                        ),
-                      ),
+                if ((_tab == 0 ? stories.length : plans.length) == 0)
+                  const SliverToBoxAdapter(
+                    child: EmptyState(
+                      art: LineArt.book,
+                      title: 'Nothing here yet',
+                      body: 'When they post, it will show up here.',
                     ),
                   )
                 else
                   SliverPadding(
-                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpace.screen,
+                    ),
                     sliver: SliverList.separated(
-                      itemCount: _tab == 0 ? stories.length : pins.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                      itemCount: _tab == 0 ? stories.length : plans.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: AppSpace.m),
                       itemBuilder: (context, i) => _tab == 0
                           ? _WorkTile(
-                              photo: stories[i].photo,
+                              photo: stories[i].cover,
                               title: stories[i].title,
                               subtitle:
-                                  '${stories[i].place} · '
-                                  '${stories[i].readMinutes} min read',
-                              onTap: () => openStory(context, stories[i]),
+                                  '${stories[i].place} · ${stories[i].readMinutes} min read',
+                              onTap: () => openStory(context, stories[i].id),
                             )
                           : _WorkTile(
-                              photo: pins[i].photo,
-                              title: pins[i].title,
-                              subtitle: '${pins[i].place} · ${pins[i].ago}',
+                              photo: plans[i].cover,
+                              title: plans[i].title,
+                              subtitle:
+                                  '${plans[i].days.length} days · ${plans[i].stops.length} stops',
+                              onTap: () => openPlan(context, plans[i].id),
                             ),
                     ),
                   ),
-                const SliverToBoxAdapter(child: SizedBox(height: 40)),
               ],
-            );
-          },
-        ),
+              SliverToBoxAdapter(
+                child: SizedBox(
+                  height:
+                      MediaQuery.paddingOf(context).bottom + AppSpace.section,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
+  }
+
+  String _reminderSummary() {
+    final r = _store.reminders.value;
+    final on = [
+      r.afterEachDay,
+      r.whenTripEnds,
+      r.drafts,
+    ].where((v) => v).length;
+    return on == 0 ? 'Off' : '$on on';
   }
 }
 
@@ -236,7 +278,7 @@ class _Cover extends StatelessWidget {
   Widget build(BuildContext context) {
     final top = MediaQuery.paddingOf(context).top;
     return SizedBox(
-      height: 200 + top + 48,
+      height: 184 + top + 44,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -244,23 +286,27 @@ class _Cover extends StatelessWidget {
             left: 0,
             right: 0,
             top: 0,
-            height: 200 + top,
-            child: PhotoImage(person.cover),
+            height: 184 + top,
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                bottom: Radius.circular(AppRadius.hero),
+              ),
+              child: PhotoImage(person.cover),
+            ),
           ),
           Positioned(
             left: 12,
             top: top + 8,
             child: RoundIconButton(
-              icon: Icons.arrow_back,
+              icon: Icons.arrow_back_rounded,
               tooltip: 'Back',
-              size: 42,
               onTap: () => Navigator.of(context).maybePop(),
             ),
           ),
           Positioned(
-            left: 20,
+            left: AppSpace.screen,
             bottom: 0,
-            child: Avatar(person, size: 96, border: AppColors.canvas),
+            child: Avatar(person, size: 88, border: AppColors.background),
           ),
         ],
       ),
@@ -268,106 +314,108 @@ class _Cover extends StatelessWidget {
   }
 }
 
-class _Stat extends StatelessWidget {
-  const _Stat(this.value, this.label);
+/// A titled group of settings rows on one card.
+class _Group extends StatelessWidget {
+  const _Group({required this.title, required this.rows});
 
-  final String value;
-  final String label;
+  final String title;
+  final List<_Row> rows;
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpace.l),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            value,
-            style: OdysseyType.sans(
-              20,
-              color: AppColors.ink,
-              weight: FontWeight.w700,
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: AppSpace.s),
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: OdysseyType.sans(
+                  13,
+                  color: AppColors.muted,
+                  weight: FontWeight.w600,
+                ),
+              ),
             ),
           ),
-          Text(label, style: OdysseyType.sans(12, color: AppColors.muted)),
+          AppCard(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpace.l,
+              vertical: 4,
+            ),
+            child: Column(
+              children: [
+                for (var i = 0; i < rows.length; i++) ...[
+                  if (i > 0) const Divider(height: 1),
+                  rows[i],
+                ],
+              ],
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-class _Button extends StatelessWidget {
-  const _Button({
-    required this.label,
+class _Row extends StatelessWidget {
+  const _Row({
     required this.icon,
+    required this.label,
     required this.onTap,
-    this.dark = false,
+    this.value,
+    this.trailing,
+    this.danger = false,
   });
 
-  final String label;
   final IconData icon;
+  final String label;
   final VoidCallback onTap;
-  final bool dark;
+  final String? value;
+  final Widget? trailing;
+  final bool danger;
 
   @override
   Widget build(BuildContext context) {
-    final fg = dark ? Colors.white : AppColors.ink;
-    return Material(
-      color: dark ? AppColors.ink : AppColors.card,
-      shape: StadiumBorder(
-        side: dark ? BorderSide.none : const BorderSide(color: AppColors.line),
-      ),
+    final fg = danger ? AppColors.danger : AppColors.foreground;
+    return MergeSemantics(
       child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12),
+        onTap: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 56),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 17, color: fg),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: OdysseyType.sans(14, color: fg, weight: FontWeight.w600),
+              Icon(icon, size: 20, color: fg),
+              const SizedBox(width: AppSpace.m),
+              Expanded(
+                child: Text(
+                  label,
+                  style: OdysseyType.sans(
+                    15,
+                    color: fg,
+                    weight: FontWeight.w500,
+                  ),
+                ),
               ),
+              if (value != null)
+                Text(
+                  value!,
+                  style: OdysseyType.sans(13, color: AppColors.muted),
+                ),
+              if (trailing != null)
+                trailing!
+              else if (!danger)
+                Icon(Icons.chevron_right_rounded, color: AppColors.muted),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _LinkRow extends StatelessWidget {
-  const _LinkRow({
-    required this.icon,
-    required this.label,
-    required this.detail,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final String detail;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
-      onTap: onTap,
-      child: Row(
-        children: [
-          Icon(icon, size: 20, color: AppColors.ink),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              label,
-              style: OdysseyType.sans(14.5, color: AppColors.ink),
-            ),
-          ),
-          Text(detail.toUpperCase(), style: OdysseyType.caps(9.5)),
-          const Icon(Icons.chevron_right, color: AppColors.muted),
-        ],
       ),
     );
   }
@@ -389,19 +437,19 @@ class _WorkTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppCard(
-      padding: const EdgeInsets.all(10),
+      padding: const EdgeInsets.all(AppSpace.m),
       onTap: onTap,
       child: Row(
         children: [
           ClipRRect(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(AppRadius.input),
             child: SizedBox(
               width: 64,
               height: 64,
               child: PhotoImage(photo, width: 64),
             ),
           ),
-          const SizedBox(width: 12),
+          const SizedBox(width: AppSpace.m),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -410,24 +458,20 @@ class _WorkTile extends StatelessWidget {
                   title,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
-                  style: OdysseyType.sans(
-                    14.5,
-                    color: AppColors.ink,
-                    weight: FontWeight.w600,
-                  ),
+                  style: OdysseyType.sans(15, weight: FontWeight.w600),
                 ),
-                const SizedBox(height: 3),
+                const SizedBox(height: 2),
                 Text(
                   subtitle,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: OdysseyType.sans(12, color: AppColors.muted),
+                  style: OdysseyType.sans(13, color: AppColors.muted),
                 ),
               ],
             ),
           ),
           if (onTap != null)
-            const Icon(Icons.chevron_right, color: AppColors.muted),
+            Icon(Icons.chevron_right_rounded, color: AppColors.muted),
         ],
       ),
     );

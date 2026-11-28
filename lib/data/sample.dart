@@ -4,13 +4,18 @@ import 'package:latlong2/latlong.dart';
 import '../widgets/photo.dart';
 import 'models.dart';
 
-/// The sample world the app opens on. Dates are relative to today, so the
-/// schedule always has something on this week.
+/// The sample world the app opens on. Dates are relative to today, so there
+/// is always a trip coming up, one under way and one to post.
 abstract final class Sample {
   static final DateTime today = DateUtils.dateOnly(DateTime.now());
 
   static DateTime at(int dayOffset, int hour, [int minute = 0]) =>
       today.add(Duration(days: dayOffset, hours: hour, minutes: minute));
+
+  static DateTime ago({int days = 0, int hours = 0}) =>
+      DateTime.now().subtract(Duration(days: days, hours: hours));
+
+  static int _t(int hour, [int minute = 0]) => hour * 60 + minute;
 
   static const people = <Person>[
     Person(
@@ -21,10 +26,8 @@ abstract final class Sample {
       bio:
           'Highland rider. I have ridden the Hà Giang loop in every month of '
           'the year — ask me which ones to avoid.',
-      tint: Color(0xFF6F8A74),
+      tint: Color(0xFF55705B),
       style: 'Highland rider',
-      stories: 12,
-      trips: 41,
       friends: 318,
       mutuals: 6,
       cover: Photos.quanBaRoad,
@@ -37,10 +40,8 @@ abstract final class Sample {
       bio:
           'Banca builder turned island skipper. Knows which lagoons empty out '
           'after four o\'clock.',
-      tint: Color(0xFF5E7F96),
+      tint: Color(0xFF4B6A80),
       style: 'Island sailor',
-      stories: 7,
-      trips: 28,
       friends: 204,
       mutuals: 3,
       cover: Photos.coronLagoon,
@@ -53,10 +54,8 @@ abstract final class Sample {
       bio:
           'Rinjani guide and porter-rights advocate. Ginger coffee at 2 a.m. '
           'is a love language.',
-      tint: Color(0xFF9A7A5B),
+      tint: Color(0xFF7D5F43),
       style: 'Volcano guide',
-      stories: 6,
-      trips: 33,
       friends: 271,
       mutuals: 2,
       cover: Photos.segaraAnak,
@@ -67,10 +66,8 @@ abstract final class Sample {
       handle: '@khamla',
       base: 'Luang Prabang, Laos',
       bio: 'Boatman\'s son. I map the Mekong\'s sandbars every dry season.',
-      tint: Color(0xFF7C8E68),
+      tint: Color(0xFF5F7050),
       style: 'River keeper',
-      stories: 9,
-      trips: 19,
       friends: 142,
       mutuals: 1,
       cover: Photos.mekongSunset,
@@ -81,10 +78,8 @@ abstract final class Sample {
       handle: '@dara.walks',
       base: 'Siem Reap, Cambodia',
       bio: 'Ethnographer. Dawn walks to the temples nobody else gets up for.',
-      tint: Color(0xFFA0685A),
+      tint: Color(0xFF8A5446),
       style: 'Culture seeker',
-      stories: 21,
-      trips: 15,
       friends: 388,
       mutuals: 4,
       cover: Photos.bengMealeaRuins,
@@ -95,10 +90,8 @@ abstract final class Sample {
       handle: '@niran.maps',
       base: 'Chiang Mai, Thailand',
       bio: 'Cartographer. I ride every route twice before I share it.',
-      tint: Color(0xFF55605A),
+      tint: Color(0xFF465049),
       style: 'Cartographer',
-      stories: 8,
-      trips: 57,
       friends: 512,
       mutuals: 5,
       cover: Photos.maeHongSonRoad,
@@ -111,10 +104,8 @@ abstract final class Sample {
       bio:
           'Street-food archivist. Midnight hawker stalls and the families '
           'behind them.',
-      tint: Color(0xFFB0835E),
+      tint: Color(0xFF8C6443),
       style: 'Food wanderer',
-      stories: 26,
-      trips: 11,
       friends: 640,
       mutuals: 7,
       cover: Photos.georgeTown,
@@ -125,10 +116,8 @@ abstract final class Sample {
       handle: '@joel.terraces',
       base: 'Banaue, Philippines',
       bio: 'Ifugao farmer and trail steward. Please stay on the dikes.',
-      tint: Color(0xFF6E7F5A),
+      tint: Color(0xFF56653F),
       style: 'Terrace steward',
-      stories: 5,
-      trips: 22,
       friends: 97,
       mutuals: 2,
       cover: Photos.batadVillage,
@@ -141,10 +130,8 @@ abstract final class Sample {
       bio:
           'Slow traveller on a one-year loop. Collecting recipes, not '
           'stamps.',
-      tint: Color(0xFF8B7D96),
+      tint: Color(0xFF6E5F7C),
       style: 'Slow traveller',
-      stories: 4,
-      trips: 9,
       friends: 76,
       mutuals: 1,
       cover: Photos.hoiAnStreet,
@@ -152,635 +139,777 @@ abstract final class Sample {
   ];
 
   /// Already your friends when you first sign in.
-  static const friendIds = {'p-mai', 'p-hana', 'p-niran'};
+  static const friendIds = {'p-mai', 'p-hana', 'p-niran', 'p-lea'};
 
-  static final posts = <Post>[
-    const InvitePost(
-      id: 'post-invite-highpass',
+  // Stories ──────────────────────────────────────────────────────────────
+
+  static final stories = <Story>[
+    Story(
+      id: 's-mapileng',
       authorId: 'p-mai',
-      ago: '1h',
-      likes: 24,
-      comments: 6,
-      eventId: 'e-highpass',
-      note:
-          'Three seats left for the high pass ride — buckwheat is still in '
-          'bloom. Who\'s in?',
-    ),
-    const StoryPost(
-      id: 'post-story-mapileng',
-      authorId: 'p-mai',
-      ago: '3h',
-      likes: 182,
-      comments: 31,
       title: 'The Fog Does Not Lift at Mã Pí Lèng',
-      excerpt:
-          'Four days on the Hà Giang loop, where the road is cut into '
-          'the limestone and the clouds keep their own schedule.',
-      place: 'Hà Giang, Vietnam',
-      photos: [Photos.haGiangFog, Photos.maPiLengParapet, Photos.nhoQueGorge],
-      readMinutes: 6,
-      paragraphs: [
-        'We left Hà Giang City at six, before the trucks, with two litres of '
-            'fuel strapped behind the seat because the map promised a station '
-            'at Yên Minh and the map has lied to me before.',
-        'By the second morning the road had narrowed to a single lane of '
-            'patched asphalt pinned to the cliff. Hmong children waved from '
-            'doorways cut into the slope; a grandmother sold us boiled eggs '
-            'and refused change.',
-        'Mã Pí Lèng did not show itself. We arrived into a fog so complete '
-            'that the Nho Quế River, eight hundred metres below, existed only '
-            'as a sound. We waited an hour on the stone parapet, sharing '
-            'sunflower seeds with a family from Lào Cai. It never cleared. I '
-            'have stopped thinking of that as a loss.',
-        'Ride it Quản Bạ first, Mã Pí Lèng third, so the hardest roads come '
-            'once your hands have learned the bike. Carry cash for the whole '
-            'loop and budget a spare day for weather.',
+      subtitle:
+          'Four days on the Hà Giang loop, where the road is cut into the '
+          'limestone and the clouds keep their own schedule.',
+      cover: Photos.haGiangFog,
+      place: 'Mã Pí Lèng Pass, Vietnam',
+      point: const LatLng(23.2315, 105.4078),
+      createdAt: ago(hours: 3),
+      blocks: const [
+        TextBlock(
+          'We left Hà Giang City at six, before the trucks, with two litres '
+          'of fuel strapped behind the seat because the map promised a '
+          'station at Yên Minh and **the map has lied to me before**.',
+        ),
+        TextBlock(
+          'By the second morning the road had narrowed to a single lane of '
+          'patched asphalt pinned to the cliff. A grandmother sold us boiled '
+          'eggs and *refused change*.',
+        ),
+        ImageBlock(
+          Photos.maPiLengParapet,
+          caption: 'The parapet, an hour into the fog.',
+        ),
+        TextBlock(
+          'Mã Pí Lèng did not show itself. The Nho Quế River, eight hundred '
+          'metres below, existed only as a sound. We waited an hour on the '
+          'stone wall. It never cleared. *I have stopped thinking of that as '
+          'a loss.*',
+        ),
+        ImageBlock(Photos.nhoQueGorge, caption: 'The gorge, two days later.'),
+        TextBlock(
+          '**Ride it Quản Bạ first, Mã Pí Lèng third**, so the hardest roads '
+          'come once your hands have learned the bike. Carry cash for the '
+          'whole loop and keep a spare day for weather.',
+        ),
       ],
     ),
-    const TextPost(
-      id: 'post-text-hana',
-      authorId: 'p-hana',
-      ago: '5h',
-      likes: 96,
-      comments: 14,
-      text:
-          'Uncle Lim has fried char kway teow over the same charcoal brazier '
-          'for 41 years. One plate at a time, because "the wok forgets." Go '
-          'after 10 p.m. and bring small notes.',
-      place: 'George Town, Penang',
-    ),
-    const StoryPost(
-      id: 'post-story-calamianes',
+    Story(
+      id: 's-calamianes',
       authorId: 'p-paeng',
-      ago: 'Yesterday',
-      likes: 241,
-      comments: 40,
       title: 'Six Islands and a Broken Outrigger',
-      excerpt:
-          'Sailing the Calamianes on a family banca — and the afternoon '
-          'we spent lashing bamboo together on a beach with no name.',
+      subtitle:
+          'Sailing the Calamianes on a family banca — and the afternoon we '
+          'spent lashing bamboo on a beach with no name.',
+      cover: Photos.coronBanca,
       place: 'Coron, Philippines',
-      photos: [Photos.coronBanca, Photos.kayanganLake, Photos.coronLagoon],
-      readMinutes: 5,
-      paragraphs: [
-        'The banca is called the Tala — "star" — and it is twelve metres of '
-            'marine plywood, bamboo and conviction. We pushed off from Coron '
-            'town at first light with the tide.',
-        'The islands come at you one after another: limestone fists rising '
-            'from water so clear the reef seems to float beneath the hull.',
-        'On the third afternoon the starboard outrigger cracked against a '
-            'swell. Nobody panicked. We spent two hours splinting bamboo in '
-            'the shade of a tamarind tree. It was the best afternoon of the '
-            'trip.',
+      point: const LatLng(11.9530, 120.2310),
+      createdAt: ago(days: 1, hours: 2),
+      blocks: const [
+        TextBlock(
+          'The banca is called the *Tala* — "star" — and it is twelve metres '
+          'of marine plywood, bamboo and conviction.',
+        ),
+        ImageBlock(Photos.kayanganLake, caption: 'Kayangan, after four.'),
+        TextBlock(
+          'On the third afternoon the starboard outrigger cracked against a '
+          'swell. Nobody panicked. We spent two hours splinting bamboo in '
+          'the shade of a tamarind tree. **It was the best afternoon of the '
+          'trip.**',
+        ),
+        ImageBlock(Photos.coronLagoon),
       ],
     ),
-    const InvitePost(
-      id: 'post-invite-angkor',
-      authorId: 'p-dara',
-      ago: 'Yesterday',
-      likes: 58,
-      comments: 9,
-      eventId: 'e-angkor',
-      note:
-          'Dawn at the temples nobody gets up for. Small group, quiet '
-          'voices, coffee after.',
+    Story(
+      id: 's-hoian',
+      authorId: 'p-lea',
+      collaboratorIds: const ['me'],
+      title: 'Lantern Hour in Hội An',
+      subtitle:
+          'Two of us, one rented bicycle, and a grandmother who would not '
+          'share her cao lầu recipe.',
+      cover: Photos.hoiAnLanterns,
+      place: 'Hội An, Vietnam',
+      point: const LatLng(15.8801, 108.3380),
+      createdAt: ago(days: 2),
+      blocks: const [
+        TextBlock(
+          'We wrote this one together, on the steps of the Japanese Bridge, '
+          'arguing about which lantern colour was best. *Léa says red.*',
+        ),
+        ImageBlock(Photos.hoiAnStreet),
+        TextBlock(
+          'Go after six, when the day-trippers leave. **Walk, don\'t ride**, '
+          'and eat wherever the stools are smallest.',
+        ),
+      ],
     ),
-    const TextPost(
-      id: 'post-text-niran',
-      authorId: 'p-niran',
-      ago: '2d',
-      likes: 133,
-      comments: 22,
-      text:
-          'Route 1095 to Pai: 762 curves, and I counted every one. New GPX '
-          'up for the Mae Hong Son loop — fuel at Mae Malai, leave before 8 '
-          'to beat the minivans.',
-      place: 'Mae Hong Son, Thailand',
-    ),
-    const StoryPost(
-      id: 'post-story-rinjani',
+    Story(
+      id: 's-rinjani',
       authorId: 'p-ayu',
-      ago: '3d',
-      likes: 310,
-      comments: 52,
       title: 'Before Dawn on the Rim of Rinjani',
-      excerpt:
+      subtitle:
           'Three days around Lombok\'s great caldera, measured in '
           'switchbacks, porters\' songs and the slow arrival of light.',
-      place: 'Lombok, Indonesia',
-      photos: [Photos.rinjaniDawn, Photos.rinjaniRim, Photos.segaraAnak],
-      readMinutes: 7,
-      paragraphs: [
-        '"Small steps, every step." The summit push is three hours of scree '
-            'that slides back half a pace for every pace you climb.',
-        'At 3,300 metres the wind arrived and we turned around without '
-            'discussion. Two hours later we watched the sun come up out of '
-            'the Bali Sea and light the smoking cone in the lake below.',
-        'Ask your operator, directly, what they pay their porters.',
+      cover: Photos.rinjaniDawn,
+      place: 'Mount Rinjani, Indonesia',
+      point: const LatLng(-8.3935, 116.4590),
+      createdAt: ago(days: 3),
+      blocks: const [
+        TextBlock(
+          '"Small steps, every step." The summit push is three hours of '
+          'scree that slides back half a pace for every pace you climb.',
+        ),
+        ImageBlock(Photos.rinjaniRim),
+        TextBlock(
+          'At 3,300 metres the wind arrived and we turned around without '
+          'discussion. Two hours later we watched the sun come up and light '
+          'the smoking cone in the lake below.',
+        ),
+        ImageBlock(Photos.segaraAnak, caption: 'Segara Anak from the rim.'),
+        TextBlock(
+          '**Ask your operator, directly, what they pay their porters.**',
+        ),
       ],
     ),
-    // What you have shared from your journal, oldest at the bottom.
-    journal[1].toPost(id: 'post-me-bridge', ago: '1w', likes: 18, comments: 3),
-    journal[2].toPost(id: 'post-me-trangan', ago: '3w', likes: 64, comments: 9),
-    journal[5].toPost(id: 'post-me-lanha', ago: '9w', likes: 41, comments: 6),
-  ];
-
-  /// Everything you have written before you first sign in: two shared
-  /// stories, a shared tip, a pin, and a few things kept to yourself.
-  static final journal = <JournalEntry>[
-    JournalEntry(
-      id: 'j-coffee',
-      kind: EntryKind.note,
-      date: at(-1, 21, 40),
-      place: 'Hà Nội, Vietnam',
-      photos: const [Photos.eggCoffee],
-      paragraphs: const [
-        'Egg coffee count this week: four. The best was the tiny place up '
-            'three flights of stairs off Hàng Gai — no sign, just a smell.',
-        'Two days until the bus north. I keep repacking the same bag.',
+    Story(
+      id: 's-pakbeng',
+      authorId: 'p-khamla',
+      title: 'Slow Boat, Morning Fog',
+      subtitle: 'Two days down the Mekong, and the silence of the alms round.',
+      cover: Photos.pakbengBoats,
+      place: 'Pakbeng, Laos',
+      point: const LatLng(19.8936, 101.1336),
+      createdAt: ago(days: 4),
+      blocks: const [
+        TextBlock(
+          'The boat leaves when it is full, which is to say when the captain '
+          'decides it is. Bring a cushion; the benches are *historic*.',
+        ),
+        ImageBlock(Photos.mekongSunset),
+        TextBlock(
+          'At Pakbeng the monks walk at first light. **Stay back, stay '
+          'quiet**, and let the town have its morning.',
+        ),
       ],
     ),
-    JournalEntry(
-      id: 'j-bridge',
-      kind: EntryKind.note,
-      date: at(-7, 6, 15),
-      place: 'Long Biên Bridge, Hà Nội',
-      shared: true,
-      postId: 'post-me-bridge',
-      paragraphs: const [
-        'Walk Long Biên Bridge at six, before the scooters. Fishermen on '
-            'the sandbanks, the river the colour of milky tea, and the city '
-            'still yawning behind you.',
+    Story(
+      id: 's-bengmealea',
+      authorId: 'p-dara',
+      title: 'Where the Trees Are Winning',
+      subtitle:
+          'An hour alone with the gibbons at Beng Mealea, before the buses.',
+      cover: Photos.bengMealeaTrees,
+      place: 'Beng Mealea, Cambodia',
+      point: const LatLng(13.4762, 104.2383),
+      createdAt: ago(days: 6),
+      blocks: const [
+        TextBlock(
+          'Beng Mealea was never restored. Roots hold the galleries the way '
+          'hands hold a bowl — **gently, and completely**.',
+        ),
+        ImageBlock(Photos.bengMealeaRuins),
+        TextBlock('Arrive at opening time and walk the outer wall first.'),
       ],
     ),
-    JournalEntry(
-      id: 'j-trangan',
-      kind: EntryKind.story,
+    Story(
+      id: 's-trangan',
+      authorId: 'me',
       title: 'Rowing Through Tràng An',
-      date: at(-19, 16),
-      place: 'Ninh Bình, Vietnam',
-      photos: const [Photos.trangAn],
-      shared: true,
-      postId: 'post-me-trangan',
-      paragraphs: const [
-        'Our rower was a grandmother called Hoa, who steered the sampan with '
-            'her feet and narrated the whole three hours without once '
-            'looking at the water.',
-        'The route threads nine caves. In the longest you duck flat in the '
-            'boat and the limestone passes a hand\'s width above your face, '
-            'dripping. Then the light comes back all at once, green and '
-            'enormous.',
-        'Go after three, when the tour groups have gone back to Hà Nội. '
-            'Bring small notes to tip — and a hat, because there is no shade '
-            'between the caves.',
-      ],
-    ),
-    JournalEntry(
-      id: 'j-kuangsi',
-      kind: EntryKind.story,
-      title: 'Nine Pools Above Luang Prabang',
-      date: at(-41, 11),
-      place: 'Kuang Si, Laos',
-      photos: const [Photos.kuangSi],
-      paragraphs: const [
-        'I meant to swim in the top pool and ended up sitting on a root for '
-            'an hour watching the water turn from milk to turquoise as the '
-            'sun came round.',
-        'Not ready to share this one yet. Some places you want to keep a '
-            'little longer.',
-      ],
-    ),
-    JournalEntry(
-      id: 'j-luang',
-      kind: EntryKind.pin,
-      title: 'Last light on the Mekong',
-      date: at(-44, 18),
-      place: 'Luang Prabang, Laos',
-      photos: const [Photos.luangPrabang],
-      shared: true,
-      pinId: 'm-me-luang',
-      paragraphs: const [
-        'Watched the long boats come home from the steps below Wat Xieng '
-            'Thong. Nobody said a word.',
-      ],
-    ),
-    JournalEntry(
-      id: 'j-lanha',
-      kind: EntryKind.story,
-      title: 'A Night on Lan Hạ Bay',
-      date: at(-63, 19),
-      place: 'Cát Bà, Vietnam',
-      photos: const [Photos.lanHa, Photos.haLongBay],
-      shared: true,
-      postId: 'post-me-lanha',
-      paragraphs: const [
-        'Skip Hạ Long and take the ferry to Cát Bà. Lan Hạ is the same sea '
-            'of limestone with a tenth of the boats.',
-        'We kayaked out at dusk to a floating village where a family sold '
-            'us grilled squid off the side of their house. The water lit up '
-            'with plankton every time a paddle went in.',
-      ],
-    ),
-  ];
-
-  static final events = <TripEvent>[
-    TripEvent(
-      id: 'e-coffee',
-      title: 'Coffee & Route Planning',
-      kind: EventKind.gathering,
-      place: 'Old Quarter, Hà Nội',
-      start: at(0, 8),
-      length: const Duration(hours: 1),
-      hostId: 'p-niran',
-      attendeeIds: const ['p-mai', 'p-lea'],
-      capacity: 12,
-      photo: Photos.eggCoffee,
-      summary:
-          'Egg coffee and paper maps. Bring the route you\'re dreaming '
-          'about and leave with fuel stops, homestays and a riding buddy.',
-      highlights: const [
-        'Offline-map setup help',
-        'Fuel and cash planning for the north',
-        'Meet riders heading the same way',
-      ],
-    ),
-    TripEvent(
-      id: 'e-foodwalk',
-      title: 'Old Quarter Street Food Walk',
-      kind: EventKind.gathering,
-      place: 'Hoàn Kiếm, Hà Nội',
-      start: at(0, 18, 30),
-      length: const Duration(hours: 2, minutes: 30),
-      hostId: 'p-hana',
-      attendeeIds: const ['p-lea', 'p-dara', 'p-khamla'],
-      capacity: 10,
-      photo: Photos.bunCha,
-      summary:
-          'Seven stalls, three generations of cooks, one very full '
-          'evening. Small notes and an empty stomach required.',
-      highlights: const [
-        'Bún chả at the family stall since 1965',
-        'Phở cuốn and the story behind it',
-        'Egg coffee to finish',
-      ],
-    ),
-    TripEvent(
-      id: 'e-angkor',
-      title: 'Angkor Dawn Photo Walk',
-      kind: EventKind.gathering,
-      place: 'Beng Mealea, Siem Reap',
-      start: at(6, 5),
-      length: const Duration(hours: 3),
-      hostId: 'p-dara',
-      attendeeIds: const ['p-hana', 'p-joel'],
-      capacity: 8,
-      photo: Photos.bengMealeaRuins,
-      summary:
-          'A jungle-claimed temple before the tour buses, with a village '
-          'elder who played in these ruins as a boy.',
-      highlights: const [
-        'Sunrise through the collapsed galleries',
-        'Oral histories from the village',
-        'Breakfast with the maintenance crew',
-      ],
-    ),
-    TripEvent(
-      id: 'e-highpass',
-      title: 'Hà Giang High Pass Ride',
-      kind: EventKind.expedition,
-      place: 'Hà Giang, Vietnam',
-      start: at(9, 7),
-      length: const Duration(days: 4),
-      hostId: 'p-mai',
-      attendeeIds: const ['p-niran', 'p-dara', 'p-hana', 'p-joel'],
-      capacity: 8,
-      photo: Photos.dongVanHairpin,
-      summary:
-          'Four days over the Đồng Văn plateau, timed for the last of '
-          'the buckwheat bloom, with homestays in Hmong villages.',
-      highlights: const [
-        'Mã Pí Lèng Pass and the Nho Quế gorge',
-        'Sủng Là valley homestays',
-        'Bikes, fuel and homestays shared',
-      ],
-    ),
-    TripEvent(
-      id: 'e-flotilla',
-      title: 'Calamianes Coastal Flotilla',
-      kind: EventKind.expedition,
-      place: 'Coron, Philippines',
-      start: at(16, 6),
-      length: const Duration(days: 5),
-      hostId: 'p-paeng',
-      attendeeIds: const ['p-hana', 'p-joel', 'p-khamla', 'p-ayu'],
-      capacity: 10,
-      photo: Photos.bancaShallows,
-      summary:
-          'Three family bancas sailing in company from Coron to El Nido, '
-          'camping on community-managed beaches.',
-      highlights: const [
-        'Kayangan Lake after the day boats leave',
-        'Beach camps in Linapacan',
-        'Reef-safe snorkelling with the crew',
-      ],
-    ),
-    TripEvent(
-      id: 'e-rinjani',
-      title: 'Rinjani Rim Traverse',
-      kind: EventKind.expedition,
-      place: 'Lombok, Indonesia',
-      start: at(24, 6),
-      length: const Duration(days: 3),
-      hostId: 'p-ayu',
-      attendeeIds: const ['p-mai', 'p-paeng', 'p-niran'],
-      capacity: 8,
-      photo: Photos.segaraAnak,
-      summary:
-          'The great caldera crossing with fairly paid porters and a '
-          'pack-out pledge for every gram of rubbish.',
-      highlights: const [
-        'Sunrise from the crater rim',
-        'Hot springs at Segara Anak',
-        'Acclimatisation night in Senaru',
-      ],
-    ),
-    // Over: you went, and the hosts marked you as there.
-    TripEvent(
-      id: 'e-sketch',
-      title: 'Temple of Literature Sketch Morning',
-      kind: EventKind.gathering,
-      place: 'Đống Đa, Hà Nội',
-      start: at(-10, 7),
-      length: const Duration(hours: 2),
-      hostId: 'p-lea',
-      attendeeIds: const ['p-dara', 'p-niran'],
-      capacity: 10,
-      photo: Photos.vanMieu,
-      summary:
-          'Pencils, a thermos of tea and the quiet courtyards before the '
-          'school groups arrive.',
-      highlights: const [
-        'The Well of Heavenly Clarity at opening time',
-        "A short history of the doctors' stelae",
-        'Bánh mì in the park after',
-      ],
-    ),
-    TripEvent(
-      id: 'e-lanha',
-      title: 'Lan Hạ Kayak Weekend',
-      kind: EventKind.expedition,
-      place: 'Cát Bà, Vietnam',
-      start: at(-64, 7),
-      length: const Duration(days: 2),
-      hostId: 'p-paeng',
-      attendeeIds: const ['p-lea', 'p-khamla'],
-      capacity: 8,
-      photo: Photos.lanHa,
-      summary:
-          'Two days paddling Lan Hạ Bay from Cát Bà, with a night in a '
-          'floating village.',
-      highlights: const [
-        'Sea caves at low tide',
-        'Grilled squid in the floating village',
-        'Night kayaking with the plankton',
-      ],
-    ),
-  ];
-
-  /// Events you have joined when you first sign in, including two that are
-  /// over: their hosts marked you as there.
-  static const joinedEventIds = {
-    'e-coffee',
-    'e-foodwalk',
-    'e-sketch',
-    'e-lanha',
-  };
-
-  /// Your own travel plan: a few days in Hà Nội, then the Hà Giang loop.
-  static final plans = <PlanItem>[
-    // Already been: one written up in your journal, one still to write.
-    PlanItem(
-      id: 'pl-trangan',
-      title: 'Boat through Tràng An',
-      kind: PlanKind.travel,
-      start: at(-19, 13),
-      length: const Duration(hours: 4),
+      subtitle: 'Nine caves, one grandmother rowing with her feet.',
+      cover: Photos.trangAn,
       place: 'Tràng An, Ninh Bình',
-      photo: Photos.trangAn,
-      journalId: 'j-trangan',
+      point: const LatLng(20.2506, 105.8977),
+      createdAt: ago(days: 11),
+      blocks: const [
+        TextBlock(
+          'Our rower was a grandmother called Hoa, who steered the sampan '
+          'with her feet and narrated the whole three hours *without once '
+          'looking at the water*.',
+        ),
+        TextBlock(
+          'In the longest cave you lie flat in the boat and the limestone '
+          'passes a hand\'s width above your face. Then the light comes back '
+          'all at once, green and enormous.',
+        ),
+        TextBlock(
+          '**Go after three**, when the tour groups have gone back to Hà Nội.',
+        ),
+      ],
     ),
-    PlanItem(
-      id: 'pl-duonglam',
-      title: 'Day trip to Đường Lâm',
-      kind: PlanKind.travel,
-      start: at(-3, 8, 30),
-      length: const Duration(hours: 7),
-      place: 'Đường Lâm, Sơn Tây',
-      note: 'Bus 70 from Mỹ Đình. Try the chè lam.',
+    Story(
+      id: 's-lanha',
+      authorId: 'me',
+      title: 'A Night on Lan Hạ Bay',
+      subtitle: 'The same sea of limestone as Hạ Long, a tenth of the boats.',
+      cover: Photos.lanHa,
+      place: 'Cát Bà, Vietnam',
+      point: const LatLng(20.7480, 107.0480),
+      createdAt: ago(days: 40),
+      blocks: const [
+        TextBlock(
+          'Skip Hạ Long and take the ferry to Cát Bà. **Lan Hạ is the same '
+          'sea of limestone** with a tenth of the boats.',
+        ),
+        ImageBlock(Photos.haLongBay, caption: 'From the kayak.'),
+        TextBlock(
+          'At dusk the water lit up with plankton every time a paddle went '
+          'in. *Nobody said a word.*',
+        ),
+      ],
     ),
-    PlanItem(
-      id: 'pl-bike',
-      title: 'Rent a semi-automatic',
-      kind: PlanKind.task,
-      start: at(0, 10, 30),
-      length: const Duration(hours: 1),
+    Story(
+      id: 's-kuangsi',
+      authorId: 'me',
+      title: 'Nine Pools Above Luang Prabang',
+      subtitle: 'Milk to turquoise, an hour on a tree root.',
+      cover: Photos.kuangSi,
+      place: 'Kuang Si, Laos',
+      point: const LatLng(19.7490, 101.9930),
+      createdAt: ago(days: 20),
+      published: false,
+      blocks: const [
+        TextBlock(
+          'I meant to swim in the top pool and ended up sitting on a root '
+          'for an hour, watching the water turn from milk to turquoise.',
+        ),
+      ],
+    ),
+  ];
+
+  // Plans ────────────────────────────────────────────────────────────────
+
+  static final plans = <TripPlan>[
+    // Yours: under way today.
+    TripPlan(
+      id: 'tp-hanoi',
+      authorId: 'me',
+      title: 'Hà Nội in Two Days',
+      summary: 'Temples, lakes and as much bún chả as one person can eat.',
+      cover: Photos.vanMieu,
+      start: today.subtract(const Duration(days: 1)),
+      companionIds: const ['p-hana'],
+      days: [
+        PlanDay(
+          id: 'd-hn1',
+          stops: [
+            Stop(
+              id: 'st-hn1',
+              name: 'Temple of Literature',
+              minutes: _t(8),
+              point: const LatLng(21.0293, 105.8355),
+            ),
+            Stop(
+              id: 'st-hn2',
+              name: 'Hoàn Kiếm Lake',
+              minutes: _t(17),
+              point: const LatLng(21.0287, 105.8524),
+            ),
+            Stop(
+              id: 'st-hn3',
+              name: 'Bún chả on Hàng Mành',
+              minutes: _t(19),
+              point: const LatLng(21.0336, 105.8499),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-hn2',
+          stops: [
+            Stop(
+              id: 'st-hn4',
+              name: 'Long Biên Bridge at dawn',
+              minutes: _t(6),
+              point: const LatLng(21.0430, 105.8590),
+            ),
+            Stop(
+              id: 'st-hn5',
+              name: 'Egg coffee, Hàng Gai',
+              minutes: _t(9),
+              point: const LatLng(21.0336, 105.8520),
+            ),
+          ],
+        ),
+      ],
+    ),
+    // Yours: coming up.
+    TripPlan(
+      id: 'tp-hagiang',
+      authorId: 'me',
+      title: 'Hà Giang Loop',
+      summary: 'Four days over the Đồng Văn plateau, with Mai leading.',
+      cover: Photos.haGiangPeak,
+      start: today.add(const Duration(days: 2)),
+      companionIds: const ['p-mai'],
+      days: [
+        PlanDay(
+          id: 'd-hg1',
+          stops: [
+            Stop(
+              id: 'st-hg1',
+              name: 'Hà Giang City',
+              minutes: _t(7),
+              point: const LatLng(22.8233, 104.9836),
+            ),
+            Stop(
+              id: 'st-hg2',
+              name: 'Heaven\'s Gate, Quản Bạ',
+              minutes: _t(10, 30),
+              point: const LatLng(23.0702, 104.9900),
+            ),
+            Stop(
+              id: 'st-hg3',
+              name: 'Yên Minh homestay',
+              minutes: _t(17),
+              point: const LatLng(23.1210, 105.1400),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-hg2',
+          stops: [
+            Stop(
+              id: 'st-hg4',
+              name: 'Sủng Là valley',
+              minutes: _t(8),
+              point: const LatLng(23.2050, 105.2440),
+            ),
+            Stop(
+              id: 'st-hg5',
+              name: 'Đồng Văn old quarter',
+              minutes: _t(12),
+              point: const LatLng(23.2785, 105.3610),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-hg3',
+          stops: [
+            Stop(
+              id: 'st-hg6',
+              name: 'Mã Pí Lèng Pass',
+              minutes: _t(8),
+              point: const LatLng(23.2315, 105.4078),
+            ),
+            Stop(
+              id: 'st-hg7',
+              name: 'Nho Quế river boat',
+              minutes: _t(11),
+              point: const LatLng(23.2450, 105.4150),
+            ),
+            Stop(
+              id: 'st-hg8',
+              name: 'Mèo Vạc',
+              minutes: _t(16),
+              point: const LatLng(23.1580, 105.4060),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-hg4',
+          stops: [
+            Stop(
+              id: 'st-hg9',
+              name: 'Du Già',
+              minutes: _t(9),
+              point: const LatLng(22.9020, 105.1680),
+            ),
+            Stop(
+              id: 'st-hg10',
+              name: 'Back to Hà Giang City',
+              minutes: _t(16),
+              point: const LatLng(22.8233, 104.9836),
+            ),
+          ],
+        ),
+      ],
+    ),
+    // Yours: travelled, one day written up, ready to post.
+    TripPlan(
+      id: 'tp-ninhbinh',
+      authorId: 'me',
+      title: 'Ninh Bình Weekend',
+      summary: 'Caves by boat, a climb above the rice fields.',
+      cover: Photos.trangAn,
+      start: today.subtract(const Duration(days: 12)),
+      days: [
+        PlanDay(
+          id: 'd-nb1',
+          note:
+              'Hoa rowed us through nine caves with her feet. Hang Múa at '
+              'sunset — 500 steps, worth every one.',
+          photos: const [Photos.trangAn],
+          stops: [
+            Stop(
+              id: 'st-nb1',
+              name: 'Tràng An boat landing',
+              minutes: _t(8),
+              point: const LatLng(20.2506, 105.8977),
+            ),
+            Stop(
+              id: 'st-nb2',
+              name: 'Hang Múa viewpoint',
+              minutes: _t(15, 30),
+              point: const LatLng(20.2320, 105.9330),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-nb2',
+          stops: [
+            Stop(
+              id: 'st-nb3',
+              name: 'Tam Cốc by bicycle',
+              minutes: _t(7, 30),
+              point: const LatLng(20.2160, 105.9370),
+            ),
+            Stop(
+              id: 'st-nb4',
+              name: 'Bái Đính pagoda',
+              minutes: _t(13),
+              point: const LatLng(20.2730, 105.8650),
+            ),
+          ],
+        ),
+      ],
+    ),
+    // Yours: earlier trips, posted.
+    TripPlan(
+      id: 'tp-luang',
+      authorId: 'me',
+      title: 'Luang Prabang, Slowly',
+      summary: 'Three days of temples, the night market and Kuang Si.',
+      cover: Photos.luangPrabang,
+      start: today.subtract(const Duration(days: 44)),
+      posted: true,
+      postedAt: ago(days: 40),
+      days: [
+        PlanDay(
+          id: 'd-lp1',
+          note: 'Alms round at dawn, then sticky rice by the river.',
+          photos: const [Photos.luangPrabang],
+          stops: [
+            Stop(
+              id: 'st-lp1',
+              name: 'Wat Xieng Thong',
+              minutes: _t(6),
+              point: const LatLng(19.8970, 102.1420),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-lp2',
+          note: 'Kuang Si before the tour vans.',
+          photos: const [Photos.kuangSi],
+          stops: [
+            Stop(
+              id: 'st-lp2',
+              name: 'Kuang Si Falls',
+              minutes: _t(8),
+              point: const LatLng(19.7490, 101.9930),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-lp3',
+          stops: [
+            Stop(
+              id: 'st-lp3',
+              name: 'Mount Phousi at sunset',
+              minutes: _t(17),
+              point: const LatLng(19.8920, 102.1347),
+            ),
+          ],
+        ),
+      ],
+    ),
+    TripPlan(
+      id: 'tp-lanha',
+      authorId: 'me',
+      title: 'Lan Hạ Kayak Weekend',
+      summary: 'Two days on the quiet side of Hạ Long.',
+      cover: Photos.lanHa,
+      start: today.subtract(const Duration(days: 64)),
+      posted: true,
+      postedAt: ago(days: 60),
+      days: [
+        PlanDay(
+          id: 'd-lh1',
+          note: 'Ferry to Cát Bà, kayaks out to the floating village.',
+          photos: const [Photos.lanHa],
+          stops: [
+            Stop(
+              id: 'st-lh1',
+              name: 'Cát Bà harbour',
+              minutes: _t(9),
+              point: const LatLng(20.7230, 107.0480),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-lh2',
+          note: 'Plankton lit up the water at night.',
+          photos: const [Photos.haLongBay],
+          stops: [
+            Stop(
+              id: 'st-lh2',
+              name: 'Lan Hạ Bay',
+              minutes: _t(10),
+              point: const LatLng(20.7480, 107.0480),
+            ),
+          ],
+        ),
+      ],
+    ),
+    // Friends': posted.
+    TripPlan(
+      id: 'tp-maehongson',
+      authorId: 'p-niran',
+      title: 'Mae Hong Son Loop in Four Days',
+      summary:
+          '762 curves to Pai and beyond. I rode it twice so you don\'t '
+          'get lost once.',
+      cover: Photos.maeHongSonRoad,
+      start: today.subtract(const Duration(days: 9)),
+      posted: true,
+      postedAt: ago(hours: 7),
+      days: [
+        PlanDay(
+          id: 'd-mh1',
+          note: 'Leave Chiang Mai before eight to beat the minivans.',
+          photos: const [Photos.maeHongSonRoad],
+          stops: [
+            Stop(
+              id: 'st-mh1',
+              name: 'Chiang Mai old city',
+              minutes: _t(7, 30),
+              point: const LatLng(18.7883, 98.9853),
+            ),
+            Stop(
+              id: 'st-mh2',
+              name: 'Fuel at Mae Malai',
+              minutes: _t(9),
+              point: const LatLng(19.1340, 98.8790),
+            ),
+            Stop(
+              id: 'st-mh3',
+              name: 'Pai',
+              minutes: _t(14),
+              point: const LatLng(19.3591, 98.4422),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-mh2',
+          note: 'Pai Canyon at sunset — go early for a spot on the ridge.',
+          photos: const [Photos.paiCanyon],
+          stops: [
+            Stop(
+              id: 'st-mh4',
+              name: 'Pai Canyon',
+              minutes: _t(17),
+              point: const LatLng(19.3096, 98.4541),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-mh3',
+          stops: [
+            Stop(
+              id: 'st-mh5',
+              name: 'Mae Hong Son town',
+              minutes: _t(15),
+              point: const LatLng(19.3020, 97.9654),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-mh4',
+          stops: [
+            Stop(
+              id: 'st-mh6',
+              name: 'Mae Sariang',
+              minutes: _t(13),
+              point: const LatLng(18.1660, 97.9330),
+            ),
+            Stop(
+              id: 'st-mh7',
+              name: 'Back to Chiang Mai',
+              minutes: _t(19),
+              point: const LatLng(18.7883, 98.9853),
+            ),
+          ],
+        ),
+      ],
+    ),
+    TripPlan(
+      id: 'tp-coron',
+      authorId: 'p-paeng',
+      title: 'Coron Island Hopping, Three Days',
+      summary: 'Lagoons in the order the day boats don\'t visit them.',
+      cover: Photos.kayanganLake,
+      start: today.subtract(const Duration(days: 15)),
+      posted: true,
+      postedAt: ago(days: 5),
+      days: [
+        PlanDay(
+          id: 'd-co1',
+          note: 'Kayangan after four: the lake to yourself.',
+          photos: const [Photos.kayanganLake, Photos.coronLagoon],
+          stops: [
+            Stop(
+              id: 'st-co1',
+              name: 'Coron town pier',
+              minutes: _t(7),
+              point: const LatLng(11.9986, 120.2043),
+            ),
+            Stop(
+              id: 'st-co2',
+              name: 'Kayangan Lake',
+              minutes: _t(16),
+              point: const LatLng(11.9530, 120.2310),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-co2',
+          photos: const [Photos.bancaShallows],
+          stops: [
+            Stop(
+              id: 'st-co3',
+              name: 'Malcapuya Island',
+              minutes: _t(9),
+              point: const LatLng(11.7590, 120.1150),
+            ),
+          ],
+        ),
+        PlanDay(
+          id: 'd-co3',
+          stops: [
+            Stop(
+              id: 'st-co4',
+              name: 'Twin Lagoon',
+              minutes: _t(10),
+              point: const LatLng(11.9420, 120.2140),
+            ),
+          ],
+        ),
+      ],
+    ),
+  ];
+
+  // Schedule ─────────────────────────────────────────────────────────────
+
+  static final schedule = <ScheduleItem>[
+    ScheduleItem(
+      id: 'sc-bike',
+      title: 'Pick up the rental bike',
       place: 'Old Quarter, Hà Nội',
+      start: at(0, 15),
+      note: 'Bring passport and 2,000,000 VND deposit.',
     ),
-    PlanItem(
-      id: 'pl-pack',
+    ScheduleItem(
+      id: 'sc-pack',
       title: 'Pack for Hà Giang',
-      kind: PlanKind.task,
-      start: at(0, 14),
-      length: const Duration(hours: 2),
       place: 'Guesthouse',
-      note:
-          'Rain shell, warm layer, offline maps for Hà Giang province. '
-          'Cash: 3,000,000 VND in small notes.',
-    ),
-    PlanItem(
-      id: 'pl-temple',
-      title: 'Temple of Literature',
-      kind: PlanKind.travel,
-      start: at(1, 9),
+      start: at(0, 20),
       length: const Duration(hours: 2),
-      place: 'Đống Đa, Hà Nội',
-      photo: Photos.vanMieu,
     ),
-    PlanItem(
-      id: 'pl-bus',
+    ScheduleItem(
+      id: 'sc-bus',
       title: 'Sleeper bus to Hà Giang',
-      kind: PlanKind.travel,
+      place: 'Mỹ Đình bus station',
       start: at(1, 20),
       length: const Duration(hours: 7),
-      place: 'Mỹ Đình bus station',
-      note: 'Bottom bunk, booked. Bring a jacket — the air-con is arctic.',
+      peopleIds: const ['p-mai'],
+      note: 'Bottom bunks, booked. The air-con is arctic.',
     ),
-    PlanItem(
-      id: 'pl-ride1',
-      title: 'Ride: Hà Giang → Yên Minh',
-      kind: PlanKind.ride,
-      start: at(2, 8),
-      length: const Duration(hours: 5),
-      place: 'QL4C via Quản Bạ',
-      peopleIds: ['p-mai'],
-      photo: Photos.quanBaRoad,
+    ScheduleItem(
+      id: 'sc-dinner',
+      title: 'Dinner with Mai\'s family',
+      place: 'Đồng Văn',
+      start: at(3, 19),
+      length: const Duration(hours: 2),
+      peopleIds: const ['p-mai'],
     ),
-    PlanItem(
-      id: 'pl-lunch',
-      title: 'Lunch at Heaven\'s Gate',
-      kind: PlanKind.food,
-      start: at(2, 13, 30),
-      length: const Duration(hours: 1),
-      place: 'Quản Bạ',
-      photo: Photos.quanBaValley,
+    ScheduleItem(
+      id: 'sc-visa',
+      title: 'Visa extension appointment',
+      place: 'Immigration office, Hà Nội',
+      start: at(9, 9),
     ),
-    PlanItem(
-      id: 'pl-stay1',
-      title: 'Homestay check-in',
-      kind: PlanKind.stay,
-      start: at(2, 17),
-      length: const Duration(hours: 1),
-      place: 'Yên Minh',
+    // The archive.
+    ScheduleItem(
+      id: 'sc-duonglam',
+      title: 'Day trip to Đường Lâm',
+      place: 'Đường Lâm, Sơn Tây',
+      start: at(-3, 8, 30),
+      length: const Duration(hours: 7),
     ),
-    PlanItem(
-      id: 'pl-ride2',
-      title: 'Ride: Yên Minh → Đồng Văn',
-      kind: PlanKind.ride,
-      start: at(3, 7, 30),
-      length: const Duration(hours: 4),
-      place: 'via Sủng Là valley',
-      peopleIds: ['p-mai'],
-      photo: Photos.dongVanPeaks,
-    ),
-    PlanItem(
-      id: 'pl-pass',
-      title: 'Mã Pí Lèng Pass',
-      kind: PlanKind.ride,
-      start: at(4, 8),
+    ScheduleItem(
+      id: 'sc-cooking',
+      title: 'Cooking class',
+      place: 'Hoàn Kiếm, Hà Nội',
+      start: at(-6, 18),
       length: const Duration(hours: 3),
-      place: 'Đồng Văn → Mèo Vạc',
-      note: 'Fog is common before 10:00 — no rush. Walk the parapet trail.',
-      peopleIds: ['p-mai'],
-      photo: Photos.maPiLengRidge,
+      peopleIds: const ['p-hana'],
+    ),
+    ScheduleItem(
+      id: 'sc-westlake',
+      title: 'Sunrise run around West Lake',
+      place: 'Hồ Tây, Hà Nội',
+      start: at(-17, 5, 30),
+    ),
+    ScheduleItem(
+      id: 'sc-museum',
+      title: 'Women\'s Museum',
+      place: 'Hoàn Kiếm, Hà Nội',
+      start: at(-25, 10),
+      length: const Duration(hours: 2),
+      peopleIds: const ['p-lea'],
     ),
   ];
 
-  static final mapStories = <MapStory>[
-    const MapStory(
-      id: 'm-mapileng',
-      authorId: 'p-mai',
-      title: 'Fog on Mã Pí Lèng',
-      note:
-          'Waited an hour on the parapet. It never cleared, and it was '
-          'still the best hour of the loop.',
-      place: 'Mã Pí Lèng Pass, Vietnam',
-      point: LatLng(23.2315, 105.4078),
-      photo: Photos.maPiLengParapet,
-      likes: 182,
-      ago: '3h',
-    ),
-    const MapStory(
-      id: 'm-pai',
-      authorId: 'p-niran',
-      title: '762 curves to Pai',
-      note: 'Fuel at Mae Malai. Leave before eight.',
-      place: 'Pai, Thailand',
-      point: LatLng(19.3591, 98.4422),
-      photo: Photos.paiCanyon,
-      likes: 133,
-      ago: '2d',
-    ),
-    const MapStory(
-      id: 'm-pakbeng',
-      authorId: 'p-khamla',
-      title: 'Slow boat, morning fog',
-      note: 'Monks walking the alms round in perfect silence.',
-      place: 'Pakbeng, Laos',
-      point: LatLng(19.8936, 101.1336),
-      photo: Photos.pakbengBoats,
-      likes: 88,
-      ago: '4d',
-    ),
-    const MapStory(
-      id: 'm-bengmealea',
-      authorId: 'p-dara',
-      title: 'Where the trees are winning',
-      note: 'An hour alone with the gibbons before the buses.',
-      place: 'Beng Mealea, Cambodia',
-      point: LatLng(13.4762, 104.2383),
-      photo: Photos.bengMealeaTrees,
-      likes: 120,
-      ago: '1w',
-    ),
-    const MapStory(
-      id: 'm-batad',
-      authorId: 'p-joel',
-      title: 'A wall rebuilt in an afternoon',
-      note:
-          'The mountain moves a little every rainy season. We move after '
-          'it.',
-      place: 'Batad, Philippines',
-      point: LatLng(16.9693, 121.1080),
-      photo: Photos.batadTerraces,
-      likes: 76,
-      ago: '5d',
-    ),
-    const MapStory(
-      id: 'm-coron',
-      authorId: 'p-paeng',
-      title: 'Kayangan after four',
-      note: 'The day boats leave and the lagoon goes quiet.',
-      place: 'Coron, Philippines',
-      point: LatLng(11.9530, 120.2310),
-      photo: Photos.kayanganLake,
-      likes: 241,
-      ago: '1d',
-    ),
-    const MapStory(
-      id: 'm-penang',
-      authorId: 'p-hana',
-      title: 'Midnight in the five-foot ways',
-      note: 'Char kway teow, one plate at a time.',
-      place: 'George Town, Malaysia',
-      point: LatLng(5.4145, 100.3292),
-      photo: Photos.penangHawker,
-      likes: 96,
-      ago: '5h',
-    ),
-    const MapStory(
-      id: 'm-rinjani',
-      authorId: 'p-ayu',
-      title: 'Sunrise from the rim',
-      note: 'We didn\'t make the summit. We made the sunrise.',
-      place: 'Mount Rinjani, Indonesia',
-      point: LatLng(-8.3935, 116.4590),
-      photo: Photos.rinjaniRim,
-      likes: 310,
-      ago: '3d',
-    ),
-    const MapStory(
-      id: 'm-hoian',
-      authorId: 'p-lea',
-      title: 'Lantern hour in Hội An',
-      note: 'Cao lầu from a grandmother who wouldn\'t share the recipe.',
-      place: 'Hội An, Vietnam',
-      point: LatLng(15.8801, 108.3380),
-      photo: Photos.hoiAnLanterns,
-      likes: 54,
-      ago: '6d',
-    ),
-    const MapStory(
-      id: 'm-me-luang',
-      authorId: 'me',
-      title: 'Last light on the Mekong',
-      note:
-          'Watched the long boats come home from the steps below Wat Xieng '
-          'Thong. Nobody said a word.',
-      place: 'Luang Prabang, Laos',
-      point: LatLng(19.8920, 102.1347),
-      photo: Photos.luangPrabang,
-      likes: 37,
-      ago: '6w',
-    ),
-  ];
+  // Interactions ─────────────────────────────────────────────────────────
+
+  /// What others have already given each post.
+  static const reactions = <String, Map<Reaction, int>>{
+    's-mapileng': {
+      Reaction.love: 128,
+      Reaction.inspired: 41,
+      Reaction.wantToGo: 13,
+    },
+    's-calamianes': {Reaction.love: 190, Reaction.wantToGo: 51},
+    's-hoian': {Reaction.love: 44, Reaction.inspired: 10},
+    's-rinjani': {Reaction.love: 240, Reaction.wow: 70},
+    's-pakbeng': {Reaction.love: 70, Reaction.inspired: 18},
+    's-bengmealea': {Reaction.love: 95, Reaction.wow: 25},
+    's-trangan': {Reaction.love: 52, Reaction.wantToGo: 12},
+    's-lanha': {Reaction.love: 33, Reaction.inspired: 8},
+    'tp-maehongson': {Reaction.inspired: 88, Reaction.wantToGo: 45},
+    'tp-coron': {Reaction.love: 61, Reaction.wantToGo: 37},
+  };
+
+  static final comments = <String, List<Comment>>{
+    's-mapileng': [
+      Comment(
+        id: 'c1',
+        authorId: 'p-niran',
+        text: 'Third time lucky — it cleared for me in March.',
+        at: ago(hours: 2),
+      ),
+      Comment(
+        id: 'c2',
+        authorId: 'p-lea',
+        text: 'Saving this for my loop next month.',
+        at: ago(hours: 1),
+      ),
+    ],
+    'tp-maehongson': [
+      Comment(
+        id: 'c3',
+        authorId: 'p-mai',
+        text: 'Copied! Doing it in January.',
+        at: ago(hours: 5),
+      ),
+    ],
+    's-trangan': [
+      Comment(
+        id: 'c4',
+        authorId: 'p-hana',
+        text: 'Hoa is a legend. Did she sing?',
+        at: ago(days: 10),
+      ),
+    ],
+  };
 }

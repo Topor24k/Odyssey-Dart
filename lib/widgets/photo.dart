@@ -113,7 +113,7 @@ class PhotoImage extends StatelessWidget {
     super.key,
     this.width,
     this.alignment = Alignment.center,
-    this.background = AppColors.tile,
+    this.background,
   });
 
   final Photo photo;
@@ -121,7 +121,7 @@ class PhotoImage extends StatelessWidget {
   final Alignment alignment;
 
   /// Shown until the photo has loaded.
-  final Color background;
+  final Color? background;
 
   static int? _decodeWidth(double logical, double ratio) {
     final px = logical * ratio;
@@ -145,7 +145,7 @@ class PhotoImage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ColoredBox(
-      color: background,
+      color: background ?? AppColors.surface2,
       child: Image(
         image: providerFor(context, photo, width: width),
         fit: BoxFit.cover,
@@ -162,7 +162,7 @@ class PhotoImage extends StatelessWidget {
                 curve: Curves.easeOut,
                 child: child,
               ),
-        errorBuilder: (context, _, _) => const Center(
+        errorBuilder: (context, _, _) => Center(
           child: Icon(Icons.landscape_outlined, color: AppColors.muted),
         ),
       ),
@@ -249,13 +249,13 @@ class CoverPicker extends StatelessWidget {
                   children: [
                     PhotoImage(photo, width: 76),
                     if (on)
-                      const Align(
+                      Align(
                         alignment: Alignment.topRight,
                         child: Padding(
                           padding: EdgeInsets.all(4),
                           child: CircleAvatar(
                             radius: 9,
-                            backgroundColor: AppColors.ink,
+                            backgroundColor: AppColors.inkCard,
                             child: Icon(
                               Icons.check,
                               size: 12,
@@ -286,7 +286,7 @@ class _PhoneTile extends StatelessWidget {
       color: AppColors.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: AppColors.line),
+        side: BorderSide(color: AppColors.line),
       ),
       child: InkWell(
         customBorder: RoundedRectangleBorder(
@@ -298,7 +298,7 @@ class _PhoneTile extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(
+              Icon(
                 Icons.add_photo_alternate_outlined,
                 color: AppColors.ink,
                 size: 22,

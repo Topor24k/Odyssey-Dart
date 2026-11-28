@@ -3,7 +3,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../widgets/photo.dart';
 
-/// A wayfarer: a friend, a host, or you.
+/// A wayfarer: a friend, a collaborator, or you.
 class Person {
   const Person({
     required this.id,
@@ -13,8 +13,6 @@ class Person {
     required this.bio,
     required this.tint,
     required this.style,
-    this.stories = 0,
-    this.trips = 0,
     this.friends = 0,
     this.mutuals = 0,
     this.cover = Photos.haGiangPeak,
@@ -31,8 +29,6 @@ class Person {
 
   /// How they travel, e.g. "Highland rider".
   final String style;
-  final int stories;
-  final int trips;
   final int friends;
   final int mutuals;
 
@@ -48,335 +44,353 @@ class Person {
   }
 }
 
-/// Anything in the home feed.
-sealed class Post {
-  const Post({
-    required this.id,
-    required this.authorId,
-    required this.ago,
-    this.likes = 0,
-    this.comments = 0,
-  });
+/// Anything that can be posted to the feed: a story or a travelled plan.
+abstract interface class Shareable {
+  String get id;
+  String get authorId;
 
-  final String id;
-  final String authorId;
-
-  /// "2h", "Yesterday" …
-  final String ago;
-  final int likes;
-  final int comments;
+  /// When it went up, for ordering the feed.
+  DateTime get postedAt;
 }
 
-/// A long-form travel story, read like a newsletter post.
-class StoryPost extends Post {
-  const StoryPost({
-    required super.id,
-    required super.authorId,
-    required super.ago,
-    super.likes,
-    super.comments,
-    required this.title,
-    required this.excerpt,
-    required this.paragraphs,
-    required this.place,
-    required this.photos,
-    required this.readMinutes,
-  });
+// Stories ────────────────────────────────────────────────────────────────
 
-  final String title;
-  final String excerpt;
-  final List<String> paragraphs;
-  final String place;
-
-  /// One or more; the first is the cover.
-  final List<Photo> photos;
-  final int readMinutes;
-
-  Photo get photo => photos.first;
+/// One piece of a story's body: a paragraph or a photo.
+sealed class Block {
+  const Block();
 }
 
-/// A short status update.
-class TextPost extends Post {
-  const TextPost({
-    required super.id,
-    required super.authorId,
-    required super.ago,
-    super.likes,
-    super.comments,
-    required this.text,
-    this.place,
-    this.photo,
-  });
+/// A paragraph. `**bold**` and `*italic*` mark emphasis.
+class TextBlock extends Block {
+  const TextBlock(this.text);
 
   final String text;
-  final String? place;
-
-  /// A note can carry one photo.
-  final Photo? photo;
 }
 
-/// An invitation to join an event.
-class InvitePost extends Post {
-  const InvitePost({
-    required super.id,
-    required super.authorId,
-    required super.ago,
-    super.likes,
-    super.comments,
-    required this.eventId,
-    required this.note,
-  });
+/// A photo placed between paragraphs, with an optional caption.
+class ImageBlock extends Block {
+  const ImageBlock(this.photo, {this.caption = ''});
 
-  final String eventId;
-  final String note;
-}
-
-enum EventKind {
-  gathering('Gathering', Icons.local_cafe_outlined),
-  expedition('Expedition', Icons.hiking);
-
-  const EventKind(this.label, this.icon);
-  final String label;
-  final IconData icon;
-}
-
-/// A gathering (an evening, a morning) or an expedition (several days).
-class TripEvent {
-  const TripEvent({
-    required this.id,
-    required this.title,
-    required this.kind,
-    required this.place,
-    required this.start,
-    required this.length,
-    required this.hostId,
-    required this.attendeeIds,
-    required this.capacity,
-    required this.photo,
-    required this.summary,
-    required this.highlights,
-  });
-
-  final String id;
-  final String title;
-  final EventKind kind;
-  final String place;
-  final DateTime start;
-  final Duration length;
-  final String hostId;
-  final List<String> attendeeIds;
-  final int capacity;
   final Photo photo;
-  final String summary;
-  final List<String> highlights;
-
-  DateTime get end => start.add(length);
-
-  /// Whole days an expedition spans; 1 for a gathering.
-  int get dayCount => kind == EventKind.expedition ? length.inDays : 1;
+  final String caption;
 }
 
-enum PlanKind {
-  travel('Travel', Icons.route_outlined),
-  ride('Ride', Icons.two_wheeler),
-  stay('Stay', Icons.bed_outlined),
-  task('To do', Icons.checklist_rounded),
-  food('Food', Icons.ramen_dining_outlined),
-  event('Event', Icons.event_outlined);
-
-  const PlanKind(this.label, this.icon);
-  final String label;
-  final IconData icon;
-}
-
-/// One entry in your schedule — your own plan, or a day of a joined event.
-class PlanItem {
-  const PlanItem({
-    required this.id,
-    required this.title,
-    required this.kind,
-    required this.start,
-    required this.length,
-    required this.place,
-    this.note,
-    this.peopleIds = const [],
-    this.eventId,
-    this.photo,
-    this.journalId,
-  });
-
-  final String id;
-  final String title;
-  final PlanKind kind;
-  final DateTime start;
-  final Duration length;
-  final String place;
-  final String? note;
-  final List<String> peopleIds;
-
-  /// Set when the entry comes from a joined event.
-  final String? eventId;
-
-  /// A picture of where you're going, if there is one.
-  final Photo? photo;
-
-  /// The journal entry you wrote about it, once you'd been.
-  final String? journalId;
-
-  DateTime get end => start.add(length);
-
-  PlanItem withJournal(String? entryId) => PlanItem(
-    id: id,
-    title: title,
-    kind: kind,
-    start: start,
-    length: length,
-    place: place,
-    note: note,
-    peopleIds: peopleIds,
-    eventId: eventId,
-    photo: photo,
-    journalId: entryId,
-  );
-}
-
-/// A travel story pinned to the map.
-class MapStory {
-  const MapStory({
+/// A travel story, written like an article and pinned where it happened.
+class Story implements Shareable {
+  const Story({
     required this.id,
     required this.authorId,
     required this.title,
-    required this.note,
+    required this.subtitle,
+    required this.cover,
+    required this.blocks,
     required this.place,
     required this.point,
-    required this.photo,
-    required this.likes,
-    required this.ago,
+    required this.createdAt,
+    this.collaboratorIds = const [],
+    this.published = true,
+    DateTime? postedAt,
+    // A private field can't be a named parameter.
+    // ignore: prefer_initializing_formals
+  }) : _postedAt = postedAt;
+
+  @override
+  final String id;
+  @override
+  final String authorId;
+
+  /// Friends who wrote it with the author.
+  final List<String> collaboratorIds;
+  final String title;
+
+  /// The line under the title on its card.
+  final String subtitle;
+  final Photo cover;
+  final List<Block> blocks;
+
+  /// Where it happened, as the writer named it, and the pin.
+  final String place;
+  final LatLng point;
+  final DateTime createdAt;
+
+  /// False while it's a draft only the writers can see.
+  final bool published;
+  final DateTime? _postedAt;
+
+  @override
+  DateTime get postedAt => _postedAt ?? createdAt;
+
+  List<String> get writerIds => [authorId, ...collaboratorIds];
+
+  /// Every photo in it: the cover first, then those in the text.
+  List<Photo> get photos => [
+    cover,
+    for (final b in blocks)
+      if (b is ImageBlock) b.photo,
+  ];
+
+  /// The body as plain text, emphasis marks removed.
+  String get plainText => [
+    for (final b in blocks)
+      if (b is TextBlock) b.text.replaceAll('*', ''),
+  ].join('\n\n');
+
+  int get readMinutes {
+    final words = plainText.split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    return (words.length / 200).ceil().clamp(1, 60);
+  }
+
+  Story copyWith({
+    String? title,
+    String? subtitle,
+    Photo? cover,
+    List<Block>? blocks,
+    String? place,
+    LatLng? point,
+    List<String>? collaboratorIds,
+    bool? published,
+    DateTime? postedAt,
+  }) => Story(
+    id: id,
+    authorId: authorId,
+    title: title ?? this.title,
+    subtitle: subtitle ?? this.subtitle,
+    cover: cover ?? this.cover,
+    blocks: blocks ?? this.blocks,
+    place: place ?? this.place,
+    point: point ?? this.point,
+    createdAt: createdAt,
+    collaboratorIds: collaboratorIds ?? this.collaboratorIds,
+    published: published ?? this.published,
+    postedAt: postedAt ?? _postedAt,
+  );
+}
+
+// Plans ──────────────────────────────────────────────────────────────────
+
+/// One place on a plan's itinerary: a pin with a time.
+class Stop {
+  const Stop({
+    required this.id,
+    required this.name,
+    required this.minutes,
+    required this.point,
+  });
+
+  final String id;
+  final String name;
+
+  /// Minutes after midnight.
+  final int minutes;
+  final LatLng point;
+
+  TimeOfDay get time => TimeOfDay(hour: minutes ~/ 60, minute: minutes % 60);
+
+  Stop copyWith({String? name, int? minutes, LatLng? point}) => Stop(
+    id: id,
+    name: name ?? this.name,
+    minutes: minutes ?? this.minutes,
+    point: point ?? this.point,
+  );
+}
+
+/// A day of a plan: its stops, earliest first, and what you wrote and
+/// photographed once it was done.
+class PlanDay {
+  const PlanDay({
+    required this.id,
+    this.stops = const [],
+    this.note = '',
+    this.photos = const [],
+  });
+
+  final String id;
+  final List<Stop> stops;
+  final String note;
+  final List<Photo> photos;
+
+  bool get documented => note.trim().isNotEmpty || photos.isNotEmpty;
+
+  PlanDay copyWith({List<Stop>? stops, String? note, List<Photo>? photos}) {
+    final sorted = [...(stops ?? this.stops)]
+      ..sort((a, b) => a.minutes.compareTo(b.minutes));
+    return PlanDay(
+      id: id,
+      stops: sorted,
+      note: note ?? this.note,
+      photos: photos ?? this.photos,
+    );
+  }
+}
+
+/// Where a plan stands, today.
+enum PlanStage {
+  upcoming('Upcoming'),
+  travelling('Travelling'),
+  travelled('Back home'),
+  posted('Posted');
+
+  const PlanStage(this.label);
+  final String label;
+}
+
+/// A trip itinerary: days of pinned stops. It can be changed freely —
+/// dates, days, stops — until it's posted.
+class TripPlan implements Shareable {
+  const TripPlan({
+    required this.id,
+    required this.authorId,
+    required this.title,
+    required this.summary,
+    required this.cover,
+    required this.start,
+    required this.days,
+    this.companionIds = const [],
+    this.posted = false,
+    DateTime? postedAt,
+    this.copiedFrom,
+    // A private field can't be a named parameter.
+    // ignore: prefer_initializing_formals
+  }) : _postedAt = postedAt;
+
+  @override
+  final String id;
+  @override
+  final String authorId;
+
+  /// Friends coming along.
+  final List<String> companionIds;
+  final String title;
+  final String summary;
+  final Photo cover;
+
+  /// The date of Day 1. Every other day follows from it.
+  final DateTime start;
+  final List<PlanDay> days;
+  final bool posted;
+  final DateTime? _postedAt;
+
+  /// The plan this one was copied from, if any.
+  final String? copiedFrom;
+
+  @override
+  DateTime get postedAt => _postedAt ?? start;
+
+  DateTime dateOf(int dayIndex) =>
+      DateUtils.dateOnly(start).add(Duration(days: dayIndex));
+
+  DateTime get end => dateOf(days.length - 1);
+
+  List<Stop> get stops => [for (final d in days) ...d.stops];
+
+  /// Every photo from the days you documented.
+  List<Photo> get photos => [for (final d in days) ...d.photos];
+
+  /// A day can be written up from its own date on.
+  bool canDocument(int dayIndex, DateTime today) =>
+      !dateOf(dayIndex).isAfter(DateUtils.dateOnly(today));
+
+  /// Posting waits until the last day has come.
+  bool canPost(DateTime today) =>
+      !posted && days.isNotEmpty && !end.isAfter(DateUtils.dateOnly(today));
+
+  PlanStage stage(DateTime today) {
+    final t = DateUtils.dateOnly(today);
+    if (posted) return PlanStage.posted;
+    if (t.isBefore(dateOf(0))) return PlanStage.upcoming;
+    if (t.isAfter(end)) return PlanStage.travelled;
+    return PlanStage.travelling;
+  }
+
+  TripPlan copyWith({
+    String? title,
+    String? summary,
+    Photo? cover,
+    DateTime? start,
+    List<PlanDay>? days,
+    List<String>? companionIds,
+    bool? posted,
+    DateTime? postedAt,
+  }) => TripPlan(
+    id: id,
+    authorId: authorId,
+    title: title ?? this.title,
+    summary: summary ?? this.summary,
+    cover: cover ?? this.cover,
+    start: start ?? this.start,
+    days: days ?? this.days,
+    companionIds: companionIds ?? this.companionIds,
+    posted: posted ?? this.posted,
+    postedAt: postedAt ?? _postedAt,
+    copiedFrom: copiedFrom,
+  );
+}
+
+// Schedule ───────────────────────────────────────────────────────────────
+
+/// Something on your calendar, alone or with friends.
+class ScheduleItem {
+  const ScheduleItem({
+    required this.id,
+    required this.title,
+    required this.place,
+    required this.start,
+    this.length = const Duration(hours: 1),
+    this.peopleIds = const [],
+    this.note,
+  });
+
+  final String id;
+  final String title;
+  final String place;
+  final DateTime start;
+  final Duration length;
+  final List<String> peopleIds;
+  final String? note;
+
+  DateTime get end => start.add(length);
+
+  ScheduleItem copyWith({
+    String? id,
+    String? title,
+    String? place,
+    DateTime? start,
+    List<String>? peopleIds,
+  }) => ScheduleItem(
+    id: id ?? this.id,
+    title: title ?? this.title,
+    place: place ?? this.place,
+    start: start ?? this.start,
+    length: length,
+    peopleIds: peopleIds ?? this.peopleIds,
+    note: note,
+  );
+}
+
+// Interactions ───────────────────────────────────────────────────────────
+
+/// Ways to react to a post. Each has a word as well as an icon.
+enum Reaction {
+  love('Love', Icons.favorite_rounded),
+  inspired('Inspired', Icons.explore_rounded),
+  wantToGo('Want to go', Icons.flag_rounded),
+  wow('Wow', Icons.auto_awesome_rounded);
+
+  const Reaction(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+class Comment {
+  const Comment({
+    required this.id,
+    required this.authorId,
+    required this.text,
+    required this.at,
   });
 
   final String id;
   final String authorId;
-  final String title;
-  final String note;
-  final String place;
-  final LatLng point;
-  final Photo photo;
-  final int likes;
-  final String ago;
-}
-
-enum EntryKind {
-  story('Story', Icons.auto_stories_outlined),
-  note('Note', Icons.notes_rounded),
-  pin('Map pin', Icons.place_outlined);
-
-  const EntryKind(this.label, this.icon);
-  final String label;
-  final IconData icon;
-}
-
-/// Something you wrote: a story, a short note or a pin on the map. Kept in
-/// your journal whether or not you share it.
-class JournalEntry {
-  const JournalEntry({
-    required this.id,
-    required this.kind,
-    required this.paragraphs,
-    required this.place,
-    required this.date,
-    this.title,
-    this.photos = const [],
-    this.shared = false,
-    this.postId,
-    this.pinId,
-  });
-
-  final String id;
-  final EntryKind kind;
-
-  /// Notes often have none.
-  final String? title;
-  final List<String> paragraphs;
-  final String place;
-  final DateTime date;
-
-  /// A story has one or more; a note has none or one; a pin has one.
-  final List<Photo> photos;
-
-  /// The cover: the first photo, if there is one.
-  Photo? get photo => photos.isEmpty ? null : photos.first;
-
-  /// Shared to Moments (or, for a pin, on the map for everyone).
-  final bool shared;
-
-  /// The feed post made when it was shared.
-  final String? postId;
-
-  /// The map pin, for a [EntryKind.pin].
-  final String? pinId;
-
-  String get text => paragraphs.join('\n\n');
-
-  /// The title, or the opening words of a note.
-  String get heading {
-    if (title != null && title!.isNotEmpty) return title!;
-    final first = paragraphs.isEmpty ? '' : paragraphs.first;
-    return first.length > 60 ? '${first.substring(0, 60).trimRight()}…' : first;
-  }
-
-  int get readMinutes {
-    final words = text.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
-    return (words / 200).ceil().clamp(1, 60);
-  }
-
-  /// The feed post for this entry: a story with its photos, or a text post
-  /// with its one photo, if any.
-  Post toPost({
-    required String id,
-    required String ago,
-    int likes = 0,
-    int comments = 0,
-  }) {
-    if (kind == EntryKind.story && photos.isNotEmpty) {
-      final excerpt = paragraphs.isEmpty ? '' : paragraphs.first;
-      return StoryPost(
-        id: id,
-        authorId: 'me',
-        ago: ago,
-        likes: likes,
-        comments: comments,
-        title: heading,
-        excerpt: excerpt.length > 140
-            ? '${excerpt.substring(0, 140).trimRight()}…'
-            : excerpt,
-        paragraphs: paragraphs,
-        place: place,
-        photos: photos,
-        readMinutes: readMinutes,
-      );
-    }
-    return TextPost(
-      id: id,
-      authorId: 'me',
-      ago: ago,
-      likes: likes,
-      comments: comments,
-      text: text,
-      place: place,
-      photo: photo,
-    );
-  }
-
-  JournalEntry shareAs(String postId) => JournalEntry(
-    id: id,
-    kind: kind,
-    paragraphs: paragraphs,
-    place: place,
-    date: date,
-    title: title,
-    photos: photos,
-    shared: true,
-    postId: postId,
-    pinId: pinId,
-  );
+  final String text;
+  final DateTime at;
 }

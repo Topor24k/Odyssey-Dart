@@ -101,7 +101,7 @@ class _ChooserSheetState extends State<_ChooserSheet> {
                   if (widget.multiple)
                     FilledButton(
                       style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.ink,
+                        backgroundColor: AppColors.inkCard,
                         disabledBackgroundColor: AppColors.line,
                         shape: const StadiumBorder(),
                       ),
@@ -121,7 +121,7 @@ class _ChooserSheetState extends State<_ChooserSheet> {
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Material(
-                color: AppColors.ink,
+                color: AppColors.inkCard,
                 shape: const StadiumBorder(),
                 child: InkWell(
                   customBorder: const StadiumBorder(),
@@ -197,7 +197,7 @@ class _ChooserSheetState extends State<_ChooserSheet> {
                               right: 6,
                               child: CircleAvatar(
                                 radius: 11,
-                                backgroundColor: AppColors.ink,
+                                backgroundColor: AppColors.inkCard,
                                 child: Text(
                                   '${order + 1}',
                                   style: OdysseyType.sans(
@@ -273,7 +273,7 @@ class PhotoStrip extends StatelessWidget {
                         vertical: 2,
                       ),
                       decoration: BoxDecoration(
-                        color: AppColors.ink,
+                        color: AppColors.inkCard,
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
@@ -371,7 +371,7 @@ class _AddTile extends StatelessWidget {
       color: AppColors.card,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(14),
-        side: const BorderSide(color: AppColors.line),
+        side: BorderSide(color: AppColors.line),
       ),
       child: InkWell(
         customBorder: RoundedRectangleBorder(
@@ -383,7 +383,7 @@ class _AddTile extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              const Icon(
+              Icon(
                 Icons.add_photo_alternate_outlined,
                 color: AppColors.ink,
                 size: 22,

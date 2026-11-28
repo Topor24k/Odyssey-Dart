@@ -5,17 +5,17 @@ import '../theme/odyssey_theme.dart';
 /// The sign-in palette: deep teal type and hairlines on the cream page.
 abstract final class Mist {
   /// Titles, field text and links.
-  static const strong = AppColors.ink;
+  static Color get strong => AppColors.foreground;
 
   /// Labels and secondary text.
-  static const soft = AppColors.muted;
+  static Color get soft => AppColors.muted;
 
   /// Field underlines.
-  static const line = Color(0xFFCFC6B5);
-  static const error = Color(0xFFA2412F);
+  static Color get line => AppColors.input;
+  static Color get error => AppColors.danger;
 
   /// The page colour, also used for the system navigation bar.
-  static const base = AppColors.canvas;
+  static Color get base => AppColors.background;
 }
 
 /// Fades and lifts a form element in, staggered by [index], as its form
@@ -231,8 +231,8 @@ class PillButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bg = dark ? AppColors.ink : AppColors.card;
-    final fg = dark ? Colors.white : AppColors.ink;
+    final bg = dark ? AppColors.accent : AppColors.surface;
+    final fg = dark ? AppColors.onAccent : AppColors.foreground;
     return Semantics(
       button: true,
       label: label,
@@ -242,7 +242,7 @@ class PillButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(30),
           boxShadow: [
             BoxShadow(
-              color: AppColors.ink.withValues(alpha: dark ? 0.25 : 0.06),
+              color: Colors.black.withValues(alpha: dark ? 0.12 : 0.05),
               blurRadius: dark ? 18 : 10,
               offset: Offset(0, dark ? 8 : 3),
             ),
@@ -251,9 +251,7 @@ class PillButton extends StatelessWidget {
         child: Material(
           color: bg,
           shape: StadiumBorder(
-            side: dark
-                ? BorderSide.none
-                : const BorderSide(color: AppColors.line),
+            side: dark ? BorderSide.none : BorderSide(color: AppColors.input),
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -337,7 +335,7 @@ class TickBox extends StatelessWidget {
                 width: 20,
                 height: 20,
                 decoration: BoxDecoration(
-                  color: value ? AppColors.ink : Colors.transparent,
+                  color: value ? AppColors.accent : Colors.transparent,
                   borderRadius: BorderRadius.circular(5),
                   border: value
                       ? null
@@ -347,7 +345,7 @@ class TickBox extends StatelessWidget {
                         ),
                 ),
                 child: value
-                    ? const Icon(Icons.check, size: 15, color: Colors.white)
+                    ? Icon(Icons.check, size: 15, color: AppColors.onAccent)
                     : null,
               ),
               const SizedBox(width: 12),

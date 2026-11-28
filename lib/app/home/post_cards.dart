@@ -1,416 +1,325 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
-import '../../widgets/motion.dart';
 import '../../widgets/photo.dart';
-import '../../widgets/photo_tools.dart';
 import '../routes.dart';
+import '../shared/interactions.dart';
 
-/// One feed entry, drawn for its kind.
+/// A feed post: a story or a travelled plan.
 class PostCard extends StatelessWidget {
   const PostCard(this.post, {super.key});
 
-  final Post post;
+  final Shareable post;
 
   @override
   Widget build(BuildContext context) => switch (post) {
-    StoryPost p => _StoryCard(p),
-    TextPost p => _TextCard(p),
-    InvitePost p => _InviteCard(p),
+    Story s => StoryCard(s),
+    TripPlan p => PlanCard(p),
+    _ => const SizedBox.shrink(),
   };
 }
 
+/// Who posted it and when, at the top of a card.
 class _Byline extends StatelessWidget {
-  const _Byline({required this.post, this.place});
+  const _Byline({required this.ids, required this.when, required this.kind});
 
-  final Post post;
-  final String? place;
-
-  @override
-  Widget build(BuildContext context) {
-    final author = AppStore.instance.person(post.authorId);
-    return Row(
-      children: [
-        GestureDetector(
-          onTap: () {
-            openProfile(context, author);
-          },
-          child: Avatar(author, size: 34),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                author.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: OdysseyType.sans(
-                  13.5,
-                  color: AppColors.ink,
-                  weight: FontWeight.w600,
-                ),
-              ),
-              Text(
-                (place == null ? post.ago : '${post.ago} · $place'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: OdysseyType.sans(11.5, color: AppColors.muted),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _Actions extends StatelessWidget {
-  const _Actions(this.post);
-
-  final Post post;
-
-  void _soon(BuildContext context, String what) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text('$what are coming soon.')));
-  }
+  final List<String> ids;
+  final DateTime when;
+  final String kind;
 
   @override
   Widget build(BuildContext context) {
     final store = AppStore.instance;
-    return ListenableBuilder(
-      listenable: store,
-      builder: (context, _) {
-        final liked = store.isLiked(post.id);
-        final saved = store.isSaved(post.id);
-        return Row(
-          children: [
-            _Action(
-              icon: liked ? Icons.favorite : Icons.favorite_border,
-              color: liked ? AppColors.alert : AppColors.body,
-              label: '${store.likesOf(post)}',
-              tooltip: liked ? 'Unlike' : 'Like',
-              trigger: liked,
-              onTap: () {
-                HapticFeedback.lightImpact();
-                store.toggleLike(post.id);
-              },
-            ),
-            _Action(
-              icon: Icons.chat_bubble_outline,
-              label: '${post.comments}',
-              tooltip: 'Comments',
-              onTap: () => _soon(context, 'Comments'),
-            ),
-            const Spacer(),
-            _Action(
-              icon: saved ? Icons.bookmark : Icons.bookmark_border,
-              color: saved ? AppColors.ink : AppColors.body,
-              tooltip: saved ? 'Unsave' : 'Save',
-              trigger: saved,
-              onTap: () {
-                HapticFeedback.selectionClick();
-                store.toggleSave(post.id);
-              },
-            ),
-            _Action(
-              icon: Icons.ios_share,
-              tooltip: 'Share',
-              onTap: () => _soon(context, 'Shares'),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-class _Action extends StatelessWidget {
-  const _Action({
-    required this.icon,
-    required this.tooltip,
-    required this.onTap,
-    this.label,
-    this.color = AppColors.body,
-    this.trigger,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback onTap;
-  final String? label;
-  final Color color;
-
-  /// The icon bounces when this changes.
-  final Object? trigger;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(20),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          child: Row(
-            children: [
-              Pop(
-                trigger: trigger,
-                child: Icon(icon, size: 20, color: color),
-              ),
-              if (label != null) ...[
-                const SizedBox(width: 5),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  transitionBuilder: (child, a) => SlideTransition(
-                    position: Tween(
-                      begin: const Offset(0, 0.5),
-                      end: Offset.zero,
-                    ).animate(a),
-                    child: FadeTransition(opacity: a, child: child),
-                  ),
-                  child: Text(
-                    label!,
-                    key: ValueKey(label),
-                    style: OdysseyType.sans(12.5, color: AppColors.body),
-                  ),
-                ),
-              ],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _StoryCard extends StatelessWidget {
-  const _StoryCard(this.post);
-
-  final StoryPost post;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: EdgeInsets.zero,
-      onTap: () => openStory(context, post),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final people = [for (final id in ids) store.person(id)];
+    final first = people.first;
+    final names = people
+        .map((p) => p.id == 'me' ? 'You' : p.firstName)
+        .join(' & ');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 12, 6, 10),
+      child: Row(
         children: [
-          SizedBox(
-            height: 190,
-            width: double.infinity,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Hero(tag: 'story-${post.id}', child: PhotoImage(post.photo)),
-                Positioned(
-                  left: 12,
-                  top: 12,
-                  child: StatusPill(
-                    'Story · ${post.readMinutes} min',
-                    icon: Icons.auto_stories_outlined,
-                  ),
-                ),
-                if (post.photos.length > 1)
-                  Positioned(
-                    right: 12,
-                    top: 12,
-                    child: StatusPill(
-                      '${post.photos.length} photos',
-                      icon: Icons.photo_library_outlined,
-                    ),
-                  ),
-              ],
+          Semantics(
+            button: first.id != 'me',
+            label: first.id == 'me' ? null : 'Open ${first.name}\'s profile',
+            child: GestureDetector(
+              onTap: first.id == 'me'
+                  ? null
+                  : () => openProfile(context, first),
+              child: AvatarStack(people, size: 36),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+          const SizedBox(width: 10),
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(post.place.toUpperCase(), style: OdysseyType.caps(9.5)),
-                const SizedBox(height: 6),
                 Text(
-                  post.title,
-                  style: OdysseyType.display(
-                    23,
-                    color: AppColors.ink,
-                    weight: FontWeight.w500,
-                    height: 1.12,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  post.excerpt,
-                  maxLines: 2,
+                  names,
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: OdysseyType.sans(
-                    13.5,
-                    color: AppColors.body,
-                    height: 1.45,
+                    14.5,
+                    color: AppColors.ink,
+                    weight: FontWeight.w600,
                   ),
                 ),
-                const SizedBox(height: 12),
-                _Byline(post: post),
+                Text(
+                  '$kind · ${agoLabel(when)}',
+                  style: OdysseyType.sans(13, color: AppColors.muted),
+                ),
               ],
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
-            child: _Actions(post),
-          ),
         ],
       ),
     );
   }
 }
 
-class _TextCard extends StatelessWidget {
-  const _TextCard(this.post);
+/// A story on the feed: its cover, title and subtitle, where it happened.
+/// The whole card opens the article.
+class StoryCard extends StatelessWidget {
+  const StoryCard(this.story, {super.key});
 
-  final TextPost post;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          _Byline(post: post, place: post.place),
-          const SizedBox(height: 12),
-          Text(
-            post.text,
-            style: OdysseyType.display(19, color: AppColors.ink, height: 1.4),
-          ),
-          if (post.photo != null) ...[
-            const SizedBox(height: 12),
-            GestureDetector(
-              onTap: () => showPhotoViewer(context, [post.photo!]),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: SizedBox(
-                  height: 200,
-                  width: double.infinity,
-                  child: PhotoImage(post.photo!),
-                ),
-              ),
-            ),
-          ],
-          const SizedBox(height: 4),
-          Transform.translate(
-            offset: const Offset(-8, 0),
-            child: _Actions(post),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _InviteCard extends StatelessWidget {
-  const _InviteCard(this.post);
-
-  final InvitePost post;
+  final Story story;
 
   @override
   Widget build(BuildContext context) {
-    final store = AppStore.instance;
-    final event = store.event(post.eventId);
-    final host = store.person(post.authorId);
-    final going = [
-      store.person(event.hostId),
-      for (final id in event.attendeeIds) store.person(id),
-    ];
     return AppCard(
       padding: EdgeInsets.zero,
-      onTap: () => openEvent(context, event),
+      onTap: () => openStory(context, story.id),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            height: 150,
-            width: double.infinity,
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                Hero(
-                  tag: 'event-${event.id}-${post.id}',
-                  child: PhotoImage(event.photo),
-                ),
-                Positioned(
-                  left: 12,
-                  top: 12,
-                  child: StatusPill(
-                    '${event.kind.label} · ${stampLabel(event.start)}',
-                    icon: event.kind.icon,
-                  ),
-                ),
-              ],
+          _Byline(
+            ids: story.writerIds,
+            when: story.postedAt,
+            kind: story.collaboratorIds.isEmpty
+                ? 'Story'
+                : 'Story, written together',
+          ),
+          AspectRatio(
+            aspectRatio: 16 / 10,
+            child: Hero(
+              tag: 'story-${story.id}',
+              child: PhotoImage(story.cover),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  'INVITE FROM ${host.firstName.toUpperCase()}',
-                  style: OdysseyType.caps(9.5, color: AppColors.sageInk),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  event.title,
-                  style: OdysseyType.display(
-                    22,
-                    color: AppColors.ink,
-                    weight: FontWeight.w500,
-                    height: 1.12,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  post.note,
-                  style: OdysseyType.sans(
-                    13.5,
-                    color: AppColors.body,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 12),
                 Row(
                   children: [
-                    AvatarStack(going, size: 24),
-                    const SizedBox(width: 8),
+                    Icon(
+                      Icons.location_on_outlined,
+                      size: 16,
+                      color: AppColors.sageInk,
+                    ),
+                    const SizedBox(width: 4),
                     Expanded(
-                      child: ListenableBuilder(
-                        listenable: store,
-                        builder: (context, _) => Text(
-                          '${store.goingCount(event)} going · ${event.place}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: OdysseyType.sans(12, color: AppColors.muted),
+                      child: Text(
+                        story.place,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: OdysseyType.sans(
+                          13,
+                          color: AppColors.sageInk,
+                          weight: FontWeight.w600,
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    JoinButton(event),
+                    Text(
+                      '${story.readMinutes} min read',
+                      style: OdysseyType.sans(13, color: AppColors.muted),
+                    ),
                   ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  story.title,
+                  style: OdysseyType.display(
+                    24,
+                    color: AppColors.ink,
+                    weight: FontWeight.w600,
+                    height: 1.12,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  story.subtitle,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: OdysseyType.sans(
+                    14.5,
+                    color: AppColors.body,
+                    height: 1.45,
+                  ),
                 ),
               ],
             ),
           ),
           Padding(
-            padding: const EdgeInsets.fromLTRB(8, 2, 8, 6),
-            child: _Actions(post),
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
+            child: PostActions(post: story),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A travelled plan on the feed: the route day by day, so you can see at a
+/// glance whether it's a trip for you — and copy it if it is.
+class PlanCard extends StatelessWidget {
+  const PlanCard(this.plan, {super.key});
+
+  final TripPlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final days = plan.days;
+    return AppCard(
+      padding: EdgeInsets.zero,
+      onTap: () => openPlan(context, plan.id),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _Byline(
+            ids: [plan.authorId, ...plan.companionIds],
+            when: plan.postedAt,
+            kind: 'Travel plan',
+          ),
+          AspectRatio(
+            aspectRatio: 16 / 9,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Hero(tag: 'plan-${plan.id}', child: PhotoImage(plan.cover)),
+                Positioned(
+                  left: 12,
+                  bottom: 12,
+                  child: StatusPill(
+                    '${days.length} days · ${plan.stops.length} stops',
+                    icon: Icons.route_outlined,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  plan.title,
+                  style: OdysseyType.display(
+                    24,
+                    color: AppColors.ink,
+                    weight: FontWeight.w600,
+                    height: 1.12,
+                  ),
+                ),
+                if (plan.summary.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    plan.summary,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: OdysseyType.sans(
+                      14.5,
+                      color: AppColors.body,
+                      height: 1.45,
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                for (var i = 0; i < days.length && i < 3; i++)
+                  _RouteLine(
+                    day: i + 1,
+                    stops: [for (final s in days[i].stops) s.name],
+                    last: i == days.length - 1 || i == 2,
+                  ),
+                if (days.length > 3)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 30, top: 2),
+                    child: Text(
+                      '+ ${days.length - 3} more '
+                      '${days.length - 3 == 1 ? 'day' : 'days'}',
+                      style: OdysseyType.sans(13, color: AppColors.muted),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
+            child: PostActions(post: plan),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RouteLine extends StatelessWidget {
+  const _RouteLine({
+    required this.day,
+    required this.stops,
+    required this.last,
+  });
+
+  final int day;
+  final List<String> stops;
+  final bool last;
+
+  @override
+  Widget build(BuildContext context) {
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 22,
+            child: Column(
+              children: [
+                Container(
+                  width: 22,
+                  height: 22,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors.inkCard,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Text(
+                    '$day',
+                    style: OdysseyType.sans(
+                      12,
+                      color: Colors.white,
+                      weight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                if (!last)
+                  Expanded(child: Container(width: 1.5, color: AppColors.line)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(top: 2, bottom: 10),
+              child: Text(
+                stops.isEmpty ? 'Free day' : stops.join('  →  '),
+                style: OdysseyType.sans(14, color: AppColors.ink, height: 1.35),
+              ),
+            ),
           ),
         ],
       ),

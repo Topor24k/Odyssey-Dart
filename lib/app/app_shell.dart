@@ -1,25 +1,34 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
 
 import '../data/app_store.dart';
 import '../theme/odyssey_theme.dart';
+import '../widgets/kit.dart';
 import '../widgets/motion.dart';
-import 'compose_sheet.dart';
-import 'events/events_screen.dart';
 import 'home/home_screen.dart';
-import 'journal/journal_screen.dart';
 import 'map/map_screen.dart';
+import 'plans/plan_sheets.dart';
+import 'routes.dart';
 import 'schedule/schedule_screen.dart';
+import 'stories/story_editor.dart';
 
-const _barHeight = 64.0;
+const _dockHeight = 64.0;
+const _wide = 1024.0;
 
-/// Space to leave at the bottom of a tab so content clears the navigation
-/// bar and the create button.
-double navClearance(BuildContext context) =>
-    _barHeight + 40 + MediaQuery.paddingOf(context).bottom;
+/// Space to leave at the bottom of a page so content clears the floating
+/// dock (less on wide screens, where the dock is a sidebar).
+double navClearance(BuildContext context) {
+  if (MediaQuery.sizeOf(context).width >= _wide) return AppSpace.section;
+  return _dockHeight + 16 + MediaQuery.paddingOf(context).bottom + 24;
+}
 
-/// The signed-in app: Home, Schedule, Map, Journal and Events behind a
-/// labelled navigation bar, with a create button floating above it.
+/// The signed-in app: Home and the Map, with a floating ink dock. Its lime
+/// centre button fans out the three things you can make. On a tablet or
+/// desktop the dock becomes a sidebar with every destination.
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -29,22 +38,10 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell>
     with SingleTickerProviderStateMixin {
-  static const _tabs = [
-    ('Home', Icons.home_outlined, Icons.home_rounded),
-    ('Schedule', Icons.calendar_today_outlined, Icons.calendar_today_rounded),
-    ('Map', Icons.place_outlined, Icons.place_rounded),
-    ('Journal', Icons.menu_book_outlined, Icons.menu_book_rounded),
-    ('Events', Icons.festival_outlined, Icons.festival_rounded),
-  ];
-
   final _store = AppStore.instance;
-  late final AnimationController _switch = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 320),
-    value: 1,
-  );
-  late int _index = _store.tab.value;
-  bool _creating = false;
+  late int _index = _store.tab.value.clamp(0, 1);
+  bool _dockHidden = false;
+  late final _fan = AnimationController(vsync: this, duration: AppMotion.enter);
 
   @override
   void initState() {
@@ -52,224 +49,510 @@ class _AppShellState extends State<AppShell>
     _store.tab.addListener(_onTab);
   }
 
-  void _onTab() {
-    if (_store.tab.value == _index) return;
-    setState(() => _index = _store.tab.value);
-    _switch.forward(from: 0);
-  }
-
-  Future<void> _create() async {
-    HapticFeedback.lightImpact();
-    setState(() => _creating = true);
-    await showCreateSheet(context);
-    if (mounted) setState(() => _creating = false);
-  }
-
   @override
   void dispose() {
     _store.tab.removeListener(_onTab);
-    _switch.dispose();
+    _fan.dispose();
     super.dispose();
   }
 
+  void _onTab() {
+    final i = _store.tab.value.clamp(0, 1);
+    if (i == _index) return;
+    setState(() {
+      _index = i;
+      _dockHidden = false;
+    });
+  }
+
+  void _select(int i) {
+    HapticFeedback.selectionClick();
+    _store.tab.value = i;
+  }
+
+  bool _onScroll(UserScrollNotification n) {
+    if (n.metrics.axis != Axis.vertical) return false;
+    final hide = switch (n.direction) {
+      ScrollDirection.reverse => true,
+      ScrollDirection.forward => false,
+      _ => _dockHidden,
+    };
+    if (hide != _dockHidden) setState(() => _dockHidden = hide);
+    return false;
+  }
+
+  void _toggleFan() {
+    HapticFeedback.lightImpact();
+    if (_fan.status == AnimationStatus.completed ||
+        _fan.status == AnimationStatus.forward) {
+      _fan.reverse();
+    } else {
+      _fan.forward();
+    }
+  }
+
+  void _create(Future<void> Function() action) {
+    _fan.reverse();
+    action();
+  }
+
+  List<(IconData, String, Future<void> Function())> get _creations => [
+    (Icons.edit_outlined, 'Story', () => startStory(context)),
+    (Icons.route_outlined, 'Plan', () => showNewPlan(context)),
+    (Icons.event_outlined, 'Schedule', () => showScheduleEditor(context)),
+  ];
+
   @override
   Widget build(BuildContext context) {
-    final bottom = MediaQuery.paddingOf(context).bottom;
-    final curve = CurvedAnimation(parent: _switch, curve: Curves.easeOutCubic);
+    final wide = MediaQuery.sizeOf(context).width >= _wide;
+    final pages = IndexedStack(
+      index: _index,
+      children: const [HomeScreen(), MapScreen()],
+    );
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.dark.copyWith(
-        statusBarColor: Colors.transparent,
-        systemNavigationBarColor: AppColors.card,
-        systemNavigationBarIconBrightness: Brightness.dark,
-      ),
+      value:
+          (AppColors.isDark
+                  ? SystemUiOverlayStyle.light
+                  : SystemUiOverlayStyle.dark)
+              .copyWith(
+                statusBarColor: Colors.transparent,
+                systemNavigationBarColor: AppColors.background,
+              ),
       child: Scaffold(
-        body: Stack(
-          children: [
-            AnimatedBuilder(
-              animation: curve,
-              builder: (context, child) => Opacity(
-                opacity: curve.value,
-                child: Transform.translate(
-                  offset: Offset(0, (1 - curve.value) * 12),
-                  child: child,
+        body: wide
+            ? Row(
+                children: [
+                  _Sidebar(
+                    index: _index,
+                    onSelect: _select,
+                    creations: _creations,
+                  ),
+                  Expanded(child: pages),
+                ],
+              )
+            : NotificationListener<UserScrollNotification>(
+                onNotification: _onScroll,
+                child: Stack(
+                  children: [
+                    pages,
+                    // The fan's blurred backdrop.
+                    AnimatedBuilder(
+                      animation: _fan,
+                      builder: (context, _) => _fan.value == 0
+                          ? const SizedBox.shrink()
+                          : Positioned.fill(
+                              child: GestureDetector(
+                                onTap: _fan.reverse,
+                                child: BackdropFilter(
+                                  filter: ui.ImageFilter.blur(
+                                    sigmaX: 10 * _fan.value,
+                                    sigmaY: 10 * _fan.value,
+                                  ),
+                                  child: ColoredBox(
+                                    color: AppColors.background.withValues(
+                                      alpha: 0.6 * _fan.value,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                    ),
+                    _Fan(
+                      controller: _fan,
+                      creations: _creations,
+                      onPick: _create,
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 16 + MediaQuery.paddingOf(context).bottom,
+                      child: Center(
+                        child: AnimatedBuilder(
+                          animation: _fan,
+                          builder: (context, child) => AnimatedSlide(
+                            offset: Offset(
+                              0,
+                              _dockHidden && _fan.value == 0 ? 2 : 0,
+                            ),
+                            duration: AppMotion.enter,
+                            curve: AppMotion.ease,
+                            child: child,
+                          ),
+                          child: _Dock(
+                            index: _index,
+                            fan: _fan,
+                            onSelect: _select,
+                            onCreate: _toggleFan,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              child: IndexedStack(
-                index: _index,
-                children: const [
-                  HomeScreen(),
-                  ScheduleScreen(),
-                  MapScreen(),
-                  JournalScreen(),
-                  EventsScreen(),
-                ],
-              ),
-            ),
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: 0,
-              child: _NavBar(
-                tabs: _tabs,
-                index: _index,
-                bottomInset: bottom,
-                onSelect: (i) {
-                  if (i == _index) return;
-                  HapticFeedback.selectionClick();
-                  _store.tab.value = i;
-                },
-              ),
-            ),
-            Positioned(
-              right: 18,
-              bottom: _barHeight + bottom + 14,
-              child: _CreateButton(open: _creating, onTap: _create),
-            ),
-          ],
-        ),
       ),
     );
   }
 }
 
-class _NavBar extends StatelessWidget {
-  const _NavBar({
-    required this.tabs,
+/// The floating ink capsule: Home, Create, Map.
+class _Dock extends StatelessWidget {
+  const _Dock({
     required this.index,
-    required this.bottomInset,
+    required this.fan,
     required this.onSelect,
+    required this.onCreate,
   });
 
-  final List<(String, IconData, IconData)> tabs;
   final int index;
-  final double bottomInset;
+  final Animation<double> fan;
   final ValueChanged<int> onSelect;
+  final VoidCallback onCreate;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: _barHeight + bottomInset,
-      padding: EdgeInsets.only(bottom: bottomInset),
-      decoration: const BoxDecoration(
-        color: AppColors.card,
-        border: Border(top: BorderSide(color: AppColors.line)),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0x0D1D3C37),
-            blurRadius: 16,
-            offset: Offset(0, -4),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < tabs.length; i++)
-            Expanded(
-              child: Semantics(
-                label: tabs[i].$1,
-                selected: i == index,
-                button: true,
-                child: InkResponse(
-                  onTap: () => onSelect(i),
-                  radius: 32,
-                  child: _NavItem(
-                    label: tabs[i].$1,
-                    icon: i == index ? tabs[i].$3 : tabs[i].$2,
-                    active: i == index,
+    Widget tab(int i, IconData icon, IconData active, String label) =>
+        Semantics(
+          button: true,
+          selected: i == index,
+          label: label,
+          excludeSemantics: true,
+          child: Tooltip(
+            message: label,
+            child: Press(
+              child: InkResponse(
+                onTap: () => onSelect(i),
+                radius: 28,
+                child: SizedBox(
+                  width: 64,
+                  height: _dockHeight,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AnimatedSwitcher(
+                        duration: AppMotion.micro,
+                        child: Icon(
+                          i == index ? active : icon,
+                          key: ValueKey(i == index),
+                          size: 24,
+                          color: i == index
+                              ? AppColors.accent
+                              : AppColors.inkMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      AnimatedContainer(
+                        duration: AppMotion.enter,
+                        curve: AppMotion.ease,
+                        width: i == index ? 16 : 0,
+                        height: 3,
+                        decoration: BoxDecoration(
+                          color: AppColors.accent,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
+          ),
+        );
+    return Container(
+      height: _dockHeight,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: ShapeDecoration(
+        color: AppColors.inkCard,
+        shape: const StadiumBorder(),
+        shadows: AppShadow.e2,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          tab(0, Icons.home_outlined, Icons.home_rounded, 'Home'),
+          const SizedBox(width: 12),
+          Semantics(
+            button: true,
+            label: 'Create a story, plan or schedule item',
+            excludeSemantics: true,
+            child: Press(
+              child: Material(
+                color: AppColors.accent,
+                shape: const CircleBorder(),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onCreate,
+                  child: SizedBox(
+                    width: 52,
+                    height: 52,
+                    child: AnimatedBuilder(
+                      animation: fan,
+                      builder: (context, child) => Transform.rotate(
+                        angle: fan.value * math.pi / 4,
+                        child: child,
+                      ),
+                      child: Icon(
+                        Icons.add_rounded,
+                        size: 28,
+                        color: AppColors.onAccent,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          tab(1, Icons.map_outlined, Icons.map_rounded, 'Map'),
         ],
       ),
     );
   }
 }
 
-class _NavItem extends StatelessWidget {
-  const _NavItem({
-    required this.label,
-    required this.icon,
-    required this.active,
+/// Three quick actions that fan out above the create button.
+class _Fan extends StatelessWidget {
+  const _Fan({
+    required this.controller,
+    required this.creations,
+    required this.onPick,
   });
 
-  final String label;
-  final IconData icon;
-  final bool active;
+  final AnimationController controller;
+  final List<(IconData, String, Future<void> Function())> creations;
+  final void Function(Future<void> Function()) onPick;
 
   @override
   Widget build(BuildContext context) {
-    final color = active ? AppColors.ink : AppColors.muted;
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        AnimatedSlide(
-          offset: Offset(0, active ? -0.08 : 0),
-          duration: const Duration(milliseconds: 240),
-          curve: Curves.easeOutBack,
-          child: AnimatedScale(
-            scale: active ? 1.12 : 1,
-            duration: const Duration(milliseconds: 240),
-            curve: Curves.easeOutBack,
-            child: Icon(icon, size: 23, color: color),
-          ),
-        ),
-        const SizedBox(height: 4),
-        AnimatedDefaultTextStyle(
-          duration: const Duration(milliseconds: 200),
-          style: OdysseyType.sans(
-            10.5,
-            color: color,
-            weight: active ? FontWeight.w600 : FontWeight.w400,
-          ),
-          child: Text(label, maxLines: 1, overflow: TextOverflow.fade),
-        ),
-      ],
+    final bottom = 16 + MediaQuery.paddingOf(context).bottom + _dockHeight / 2;
+    return AnimatedBuilder(
+      animation: controller,
+      builder: (context, _) {
+        if (controller.value == 0) return const SizedBox.shrink();
+        final width = MediaQuery.sizeOf(context).width;
+        final reduce = AppMotion.reduced(context);
+        return Stack(
+          children: [
+            for (var i = 0; i < creations.length; i++)
+              Builder(
+                builder: (context) {
+                  // Spread across an arc from upper left to upper right.
+                  final angle = math.pi * (0.82 - 0.32 * i);
+                  final delay = i * 0.12;
+                  final t = reduce
+                      ? controller.value
+                      : Curves.easeOutBack.transform(
+                          ((controller.value - delay) / (1 - delay)).clamp(
+                            0,
+                            1,
+                          ),
+                        );
+                  const radius = 112.0;
+                  final dx = math.cos(angle) * radius * t;
+                  final dy = math.sin(angle) * radius * t;
+                  return Positioned(
+                    left: width / 2 + dx - 40,
+                    bottom: bottom + dy - 28,
+                    child: Opacity(
+                      opacity: t.clamp(0, 1),
+                      child: _FanButton(
+                        icon: creations[i].$1,
+                        label: creations[i].$2,
+                        onTap: () => onPick(creations[i].$3),
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
+        );
+      },
     );
   }
 }
 
-class _CreateButton extends StatelessWidget {
-  const _CreateButton({required this.open, required this.onTap});
+class _FanButton extends StatelessWidget {
+  const _FanButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
 
-  final bool open;
+  final IconData icon;
+  final String label;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'Create',
+    return Semantics(
+      button: true,
+      label: 'New $label',
+      excludeSemantics: true,
       child: Press(
-        child: DecoratedBox(
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            boxShadow: [
-              BoxShadow(
-                color: Color(0x401D3C37),
-                blurRadius: 18,
-                offset: Offset(0, 8),
-              ),
-            ],
-          ),
-          child: Material(
-            color: AppColors.ink,
-            shape: const CircleBorder(),
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: SizedBox(
-                width: 58,
-                height: 58,
-                child: AnimatedRotation(
-                  turns: open ? 0.125 : 0,
-                  duration: const Duration(milliseconds: 260),
-                  curve: Curves.easeOutBack,
-                  child: const Icon(Icons.add, size: 28, color: Colors.white),
+        child: GestureDetector(
+          onTap: onTap,
+          child: SizedBox(
+            width: 80,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 56,
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: AppColors.inkCard,
+                    shape: BoxShape.circle,
+                    boxShadow: AppShadow.e2,
+                  ),
+                  child: Icon(icon, color: AppColors.accent),
                 ),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: ShapeDecoration(
+                    color: AppColors.surface,
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Text(
+                    label,
+                    style: OdysseyType.sans(13, weight: FontWeight.w600),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// On wide screens: every destination in a column, and the create actions
+/// underneath.
+class _Sidebar extends StatelessWidget {
+  const _Sidebar({
+    required this.index,
+    required this.onSelect,
+    required this.creations,
+  });
+
+  final int index;
+  final ValueChanged<int> onSelect;
+  final List<(IconData, String, Future<void> Function())> creations;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget item(
+      IconData icon,
+      String label,
+      bool selected,
+      VoidCallback onTap,
+    ) => Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Semantics(
+        selected: selected,
+        button: true,
+        child: Material(
+          color: selected ? AppColors.accent : Colors.transparent,
+          shape: const StadiumBorder(),
+          child: InkWell(
+            customBorder: const StadiumBorder(),
+            onTap: onTap,
+            child: SizedBox(
+              height: 48,
+              child: Row(
+                children: [
+                  const SizedBox(width: 16),
+                  Icon(
+                    icon,
+                    size: 20,
+                    color: selected ? AppColors.onAccent : AppColors.onInkCard,
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    label,
+                    style: OdysseyType.sans(
+                      15,
+                      color: selected
+                          ? AppColors.onAccent
+                          : AppColors.onInkCard,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
         ),
+      ),
+    );
+    return Container(
+      width: 248,
+      color: AppColors.inkCard,
+      padding: EdgeInsets.fromLTRB(
+        16,
+        MediaQuery.paddingOf(context).top + 24,
+        16,
+        24,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(left: 12, bottom: 24),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Wordmark(color: AppColors.onInkCard),
+            ),
+          ),
+          item(Icons.home_rounded, 'Home', index == 0, () => onSelect(0)),
+          item(Icons.map_rounded, 'Map', index == 1, () => onSelect(1)),
+          item(
+            Icons.auto_stories_outlined,
+            'Stories',
+            false,
+            () => openStories(context),
+          ),
+          item(Icons.route_outlined, 'Plans', false, () => openPlans(context)),
+          item(
+            Icons.calendar_today_outlined,
+            'Schedule',
+            false,
+            () => openSchedule(context),
+          ),
+          item(
+            Icons.insights_rounded,
+            'Insights',
+            false,
+            () => openInsights(context),
+          ),
+          const Spacer(),
+          for (final c in creations)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: OutlinedButton.icon(
+                onPressed: c.$3,
+                icon: Icon(c.$1, color: AppColors.accent),
+                label: Text(
+                  'New ${c.$2.toLowerCase()}',
+                  style: OdysseyType.sans(
+                    15,
+                    color: AppColors.onInkCard,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(48),
+                  side: BorderSide(color: AppColors.inkMuted),
+                  shape: const StadiumBorder(),
+                  alignment: Alignment.centerLeft,
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

@@ -3,22 +3,18 @@ import 'package:flutter/services.dart';
 
 import '../../data/app_store.dart';
 import '../../data/models.dart';
-import '../../data/sample.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/motion.dart';
-import '../../widgets/photo.dart';
+import '../../widgets/ui.dart';
 import '../app_shell.dart';
-import '../compose_sheet.dart';
+import '../plans/plan_sheets.dart';
 import '../routes.dart';
+import '../shared/interactions.dart';
 
-/// Your days as a travel journal: your own plans and the events you've
-/// joined, day by day down a timeline — the days ahead, or the ones behind.
-///
-/// A plan stays a plan until you've been; then you can write it up as a
-/// journal entry. Taking a plan off the schedule never deletes what you
-/// wrote. Taking off an event still to come means leaving it; one that's
-/// over stays in your joined events.
+/// Your calendar, from today on. Things that have passed move to the
+/// archive, where you can search them, move them if they didn't happen, or
+/// put them on again. Your plans' days show here too.
 class ScheduleScreen extends StatefulWidget {
   const ScheduleScreen({super.key});
 
@@ -26,577 +22,477 @@ class ScheduleScreen extends StatefulWidget {
   State<ScheduleScreen> createState() => _ScheduleScreenState();
 }
 
+/// A row on the calendar: something you scheduled, or a day of a plan.
+sealed class _Entry {
+  DateTime get start;
+}
+
+class _ItemEntry extends _Entry {
+  _ItemEntry(this.item);
+  final ScheduleItem item;
+  @override
+  DateTime get start => item.start;
+}
+
+class _PlanDayEntry extends _Entry {
+  _PlanDayEntry(this.plan, this.day);
+  final TripPlan plan;
+  final int day;
+  @override
+  DateTime get start {
+    final stops = plan.days[day].stops;
+    final date = plan.dateOf(day);
+    return stops.isEmpty
+        ? date
+        : date.add(Duration(minutes: stops.first.minutes));
+  }
+}
+
 class _ScheduleScreenState extends State<ScheduleScreen> {
-  static const _horizonDays = 30;
-  static const _lookBackDays = 90;
-
   final _store = AppStore.instance;
-  int _filter = 0;
+  final _search = TextEditingController();
+  int _view = 0;
 
-  bool get _past => _filter == 3;
+  bool get _archive => _view == 1;
 
-  bool _passes(PlanItem item) => switch (_filter) {
-    1 => item.eventId == null,
-    2 => item.eventId != null,
-    _ => true,
-  };
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  List<(DateTime, List<_Entry>)> _days() {
+    final today = _store.today;
+    final items = _archive ? _store.archive(_search.text) : _store.upcoming;
+    final byDay = <DateTime, List<_Entry>>{};
+    for (final item in items) {
+      byDay
+          .putIfAbsent(DateUtils.dateOnly(item.start), () => [])
+          .add(_ItemEntry(item));
+    }
+    if (_search.text.trim().isEmpty || !_archive) {
+      // Plan days: 60 days ahead, or 90 back in the archive.
+      for (var d = 0; d < (_archive ? 90 : 60); d++) {
+        final day = _archive
+            ? today.subtract(Duration(days: d + 1))
+            : today.add(Duration(days: d));
+        for (final (plan, i) in _store.planDaysOn(day)) {
+          byDay.putIfAbsent(day, () => []).add(_PlanDayEntry(plan, i));
+        }
+      }
+    }
+    return byDay.entries.map((e) {
+        final list = e.value..sort((a, b) => a.start.compareTo(b.start));
+        return (e.key, list);
+      }).toList()
+      ..sort((a, b) => _archive ? b.$1.compareTo(a.$1) : a.$1.compareTo(b.$1));
+  }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
       listenable: _store,
       builder: (context, _) {
-        final now = DateTime.now();
-        final days = <(DateTime, List<PlanItem>)>[];
-        if (_past) {
-          for (var d = 1; d <= _lookBackDays; d++) {
-            final day = Sample.today.subtract(Duration(days: d));
-            final items = _store.itemsOn(day);
-            if (items.isNotEmpty) days.add((day, items));
-          }
-        } else {
-          for (var d = 0; d <= _horizonDays; d++) {
-            final day = Sample.today.add(Duration(days: d));
-            final items = _store.itemsOn(day).where(_passes).toList();
-            if (items.isNotEmpty) days.add((day, items));
-          }
-        }
-        final upNext = _past
-            ? null
-            : days
-                  .expand((g) => g.$2)
-                  .where((i) => i.end.isAfter(now))
-                  .firstOrNull;
-
-        return CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: SafeArea(
-                bottom: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 14, 16, 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      ScreenHeader(
-                        title: 'Schedule',
-                        subtitle: _past
-                            ? 'Where you\'ve been'
-                            : 'Your days ahead',
-                        trailing: RoundIconButton(
-                          icon: Icons.add,
-                          tooltip: 'Add a plan',
-                          onTap: () => _showAddPlan(context),
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Segmented(
-                        options: const ['All', 'Plans', 'Events', 'Past'],
-                        selected: _filter,
-                        onChanged: (i) => setState(() => _filter = i),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-                  ),
-                ),
-              ),
+        final days = _days();
+        return Scaffold(
+          bottomNavigationBar: BottomAction(
+            child: AppButton(
+              label: 'Add to schedule',
+              icon: Icons.add_rounded,
+              onPressed: () => showScheduleEditor(context),
             ),
-            if (days.isEmpty)
+          ),
+          body: CustomScrollView(
+            slivers: [
+              const CollapsingTitle(
+                title: 'Schedule',
+                subtitle: 'From today on, alone or with friends',
+              ),
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 40, 20, 0),
-                  child: Column(
-                    children: [
-                      Musing(
-                        _past
-                            ? 'Nothing behind you yet.\nGo somewhere.'
-                            : 'Nothing planned yet.\nWander a little.',
-                      ),
-                      const SizedBox(height: 18),
-                      OutlinedButton.icon(
-                        onPressed: () => _showAddPlan(context),
-                        icon: const Icon(Icons.add, size: 18),
-                        label: const Text('Add a plan'),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: AppColors.ink,
-                          side: const BorderSide(color: AppColors.line),
-                          backgroundColor: AppColors.card,
-                          shape: const StadiumBorder(),
+                  padding: EdgeInsets.zero,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 8, 20, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SegmentedControl(
+                          options: const ['Upcoming', 'Archive'],
+                          selected: _view,
+                          onChanged: (i) => setState(() => _view = i),
                         ),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              SliverPadding(
-                padding: const EdgeInsets.symmetric(horizontal: 20),
-                sliver: SliverList.builder(
-                  itemCount: days.length,
-                  itemBuilder: (context, i) => Reveal(
-                    key: ValueKey('${days[i].$1}-$_filter'),
-                    index: i,
-                    child: _DayGroup(
-                      day: days[i].$1,
-                      items: days[i].$2,
-                      upNext: upNext,
-                      last: i == days.length - 1,
+                        if (_archive) ...[
+                          const SizedBox(height: 12),
+                          SoftField(
+                            controller: _search,
+                            hint: 'Search by name, place or friend',
+                            icon: Icons.search,
+                            textCapitalization: TextCapitalization.none,
+                            onChanged: (_) => setState(() {}),
+                          ),
+                        ],
+                        const SizedBox(height: 8),
+                      ],
                     ),
                   ),
                 ),
               ),
-            SliverToBoxAdapter(child: SizedBox(height: navClearance(context))),
-          ],
+              if (days.isEmpty)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 36, 24, 0),
+                    child: Text(
+                      _archive
+                          ? (_search.text.trim().isEmpty
+                                ? 'Nothing in the archive yet.'
+                                : 'Nothing matches “${_search.text.trim()}”.')
+                          : 'Nothing coming up. Tap + to add something.',
+                      textAlign: TextAlign.center,
+                      style: OdysseyType.sans(15, color: AppColors.muted),
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  sliver: SliverList.builder(
+                    itemCount: days.length,
+                    itemBuilder: (context, i) => Reveal(
+                      key: ValueKey('${days[i].$1}-$_view'),
+                      index: i,
+                      child: _Day(
+                        day: days[i].$1,
+                        entries: days[i].$2,
+                        archive: _archive,
+                      ),
+                    ),
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: SizedBox(height: navClearance(context)),
+              ),
+            ],
+          ),
         );
       },
     );
   }
 }
 
-/// One day on the timeline: a dated dot, then its entries.
-class _DayGroup extends StatelessWidget {
-  const _DayGroup({
-    required this.day,
-    required this.items,
-    required this.upNext,
-    required this.last,
-  });
+class _Day extends StatelessWidget {
+  const _Day({required this.day, required this.entries, required this.archive});
 
   final DateTime day;
-  final List<PlanItem> items;
-  final PlanItem? upNext;
-  final bool last;
+  final List<_Entry> entries;
+  final bool archive;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        _Rail(
-          dot: true,
-          lineBelow: true,
-          child: Padding(
-            padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              children: [
-                Text(
-                  '${weekdayShort(day).toUpperCase()} · ${stampLabel(day)}',
-                  style: OdysseyType.caps(10.5, color: AppColors.ink),
-                ),
-                const SizedBox(width: 10),
-                Text(
-                  relativeDay(day),
-                  style: OdysseyType.display(
-                    15,
-                    italic: true,
-                    color: AppColors.muted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        for (var i = 0; i < items.length; i++)
-          _Rail(
-            lineBelow: !(last && i == items.length - 1),
-            child: _Entry(item: items[i], upNext: items[i] == upNext),
-          ),
-      ],
-    );
-  }
-}
-
-/// The timeline rail beside an entry: a hairline, with a dot for days.
-class _Rail extends StatelessWidget {
-  const _Rail({required this.child, this.dot = false, this.lineBelow = true});
-
-  final Widget child;
-  final bool dot;
-  final bool lineBelow;
-
-  @override
-  Widget build(BuildContext context) {
-    return IntrinsicHeight(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
+    final today = DateUtils.isSameDay(day, DateTime.now());
+    return Padding(
+      padding: const EdgeInsets.only(top: 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(
-            width: 22,
-            child: Stack(
-              alignment: Alignment.topCenter,
-              children: [
-                if (lineBelow)
-                  Positioned(
-                    top: dot ? 8 : 0,
-                    bottom: 0,
-                    child: Container(width: 1, color: AppColors.line),
+          Semantics(
+            header: true,
+            child: Text.rich(
+              TextSpan(
+                text: today ? 'Today  ' : '${relativeDay(day)}  ',
+                style: OdysseyType.sans(
+                  15,
+                  color: AppColors.ink,
+                  weight: FontWeight.w700,
+                ),
+                children: [
+                  TextSpan(
+                    text: dayLabel(day),
+                    style: OdysseyType.sans(14, color: AppColors.muted),
                   ),
-                if (dot)
-                  Positioned(
-                    top: 2,
-                    child: Container(
-                      width: 11,
-                      height: 11,
-                      decoration: BoxDecoration(
-                        color: AppColors.canvas,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: AppColors.ink, width: 2),
-                      ),
-                    ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
-          const SizedBox(width: 10),
-          Expanded(child: child),
+          const SizedBox(height: 8),
+          for (final e in entries)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: switch (e) {
+                _ItemEntry(:final item) => _ItemCard(
+                  item: item,
+                  archive: archive,
+                ),
+                _PlanDayEntry(:final plan, :final day) => _PlanDayCard(
+                  plan: plan,
+                  day: day,
+                ),
+              },
+            ),
         ],
       ),
     );
   }
 }
 
-class _Entry extends StatelessWidget {
-  const _Entry({required this.item, required this.upNext});
+class _ItemCard extends StatelessWidget {
+  const _ItemCard({required this.item, required this.archive});
 
-  final PlanItem item;
-  final bool upNext;
+  final ScheduleItem item;
+  final bool archive;
 
   @override
   Widget build(BuildContext context) {
     final store = AppStore.instance;
     final people = [for (final id in item.peopleIds) store.person(id)];
-    final event = item.eventId == null ? null : store.event(item.eventId!);
-    final photo = event?.photo ?? item.photo;
-    final written = item.journalId == null
-        ? null
-        : store.entry(item.journalId!);
-    final attended = event != null && store.attended(event);
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 18),
-      child: AppCard(
-        color: upNext ? AppColors.sage : AppColors.card,
-        padding: const EdgeInsets.fromLTRB(14, 8, 6, 14),
-        // An event opens in full; a plan opens its details and actions.
-        onTap: event != null
-            ? () => openEvent(context, event)
-            : () => _showPlan(context, item),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Text(
-                  '${clockLabel(item.start)} · ${durationLabel(item.length)}'
-                      .toUpperCase(),
-                  style: OdysseyType.caps(9.5),
-                ),
-                const Spacer(),
-                if (upNext)
-                  const StatusPill(
-                    'Up next',
-                    background: AppColors.card,
-                    foreground: AppColors.sageInk,
-                  )
-                else if (attended)
-                  const StatusPill(
-                    'Attended',
-                    icon: Icons.verified_outlined,
-                    background: AppColors.sage,
-                    foreground: AppColors.sageInk,
-                  )
-                else if (event != null)
-                  StatusPill(
-                    event.kind.label,
-                    icon: event.kind.icon,
-                    background: AppColors.tile,
-                  )
-                else if (written != null)
-                  const StatusPill(
-                    'In journal',
-                    icon: Icons.menu_book_outlined,
-                    background: AppColors.tile,
-                  ),
-                IconButton(
-                  onPressed: () => event != null
-                      ? _showEventActions(context, item, event)
-                      : _showPlan(context, item),
-                  icon: const Icon(Icons.more_horiz, size: 20),
-                  color: AppColors.muted,
-                  tooltip: 'More',
-                  visualDensity: VisualDensity.compact,
-                ),
-              ],
-            ),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    item.title,
-                    style: OdysseyType.display(
-                      20,
-                      color: AppColors.ink,
-                      weight: FontWeight.w500,
-                      height: 1.15,
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    item.place,
-                    style: OdysseyType.sans(13, color: AppColors.body),
-                  ),
-                  if (photo != null) ...[
-                    const SizedBox(height: 12),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: SizedBox(
-                        height: 120,
-                        width: double.infinity,
-                        child: PhotoImage(photo),
-                      ),
-                    ),
-                  ],
-                  if (item.note != null && upNext) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      item.note!,
-                      style: OdysseyType.display(
-                        16,
-                        italic: true,
-                        color: AppColors.body,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                  if (people.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Row(
-                      children: [
-                        AvatarStack(people, size: 24),
-                        const SizedBox(width: 8),
-                        Text(
-                          people.length == 1
-                              ? 'With ${people.first.firstName}'
-                              : 'With ${people.first.firstName} '
-                                    '+${people.length - 1}',
-                          style: OdysseyType.sans(12, color: AppColors.muted),
-                        ),
-                      ],
-                    ),
-                  ],
-                  if (written != null) ...[
-                    const SizedBox(height: 12),
-                    _InlineLink(
-                      icon: Icons.menu_book_outlined,
-                      label: 'Read what you wrote',
-                      onTap: () => openEntry(context, written),
-                    ),
-                  ] else if (store.canWriteUp(item)) ...[
-                    const SizedBox(height: 12),
-                    _InlineLink(
-                      icon: Icons.edit_outlined,
-                      label: 'You\'ve been — write about it',
-                      strong: true,
-                      onTap: () => _writeUp(context, item),
-                    ),
-                  ],
-                ],
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
+      onTap: () => showItemActions(context, item),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 72,
+            child: Text(
+              timeLabel(item.start),
+              style: OdysseyType.sans(
+                13.5,
+                color: AppColors.ink,
+                weight: FontWeight.w700,
               ),
             ),
-          ],
-        ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  style: OdysseyType.sans(
+                    15.5,
+                    color: AppColors.ink,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '${item.place} · ${durationLabel(item.length)}',
+                  style: OdysseyType.sans(13, color: AppColors.muted),
+                ),
+                if (people.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      AvatarStack(people, size: 26),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          'With ${people.map((p) => p.firstName).join(', ')}',
+                          style: OdysseyType.sans(13, color: AppColors.body),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Icon(
+            Icons.more_horiz,
+            color: AppColors.muted,
+            semanticLabel: archive
+                ? 'Move, repeat or delete'
+                : 'Edit, move or delete',
+          ),
+          const SizedBox(width: 10),
+        ],
       ),
     );
   }
 }
 
-/// A small pill link inside a schedule card.
-class _InlineLink extends StatelessWidget {
-  const _InlineLink({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.strong = false,
-  });
+class _PlanDayCard extends StatelessWidget {
+  const _PlanDayCard({required this.plan, required this.day});
 
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool strong;
+  final TripPlan plan;
+  final int day;
 
   @override
   Widget build(BuildContext context) {
-    final fg = strong ? Colors.white : AppColors.sageInk;
-    return Material(
-      color: strong ? AppColors.ink : AppColors.sage,
-      shape: const StadiumBorder(),
-      child: InkWell(
-        customBorder: const StadiumBorder(),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 15, color: fg),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: OdysseyType.sans(
-                  12.5,
-                  color: fg,
-                  weight: FontWeight.w600,
+    final stops = plan.days[day].stops;
+    return AppCard(
+      color: AppColors.sage,
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
+      onTap: () => openPlan(context, plan.id),
+      child: Row(
+        children: [
+          Icon(Icons.route_outlined, color: AppColors.sageInk),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${plan.title} · Day ${day + 1}',
+                  style: OdysseyType.sans(
+                    15,
+                    color: AppColors.ink,
+                    weight: FontWeight.w700,
+                  ),
                 ),
-              ),
-            ],
+                const SizedBox(height: 2),
+                Text(
+                  stops.isEmpty
+                      ? 'No stops planned'
+                      : stops.map((s) => s.name).join(' → '),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: OdysseyType.sans(13, color: AppColors.body),
+                ),
+              ],
+            ),
           ),
-        ),
+          Icon(Icons.chevron_right, color: AppColors.sageInk),
+        ],
       ),
     );
   }
 }
 
-/// Turns a plan you've been on into a journal entry: a story or a note,
-/// shared or kept as a private draft.
-void _writeUp(BuildContext context, PlanItem item) {
-  showWriteSheet(context, from: item, chooseKind: true, share: false);
-}
+// Actions ──────────────────────────────────────────────────────────────────
 
-/// Asks before taking something off the schedule. True if confirmed.
-Future<bool> _confirm(
+/// Picks a date then a time, starting from [initial].
+Future<DateTime?> _pickDateTime(
   BuildContext context, {
-  required String title,
-  required String body,
-  required String action,
+  required DateTime initial,
+  required String help,
+  DateTime? first,
 }) async {
-  final ok = await showDialog<bool>(
-    context: context,
-    builder: (dialog) => AlertDialog(
-      backgroundColor: AppColors.canvas,
-      title: Text(
-        title,
-        style: OdysseyType.display(
-          24,
-          color: AppColors.ink,
-          weight: FontWeight.w500,
-        ),
-      ),
-      content: Text(
-        body,
-        style: OdysseyType.sans(14, color: AppColors.body, height: 1.45),
-      ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.of(dialog).pop(false),
-          child: Text(
-            'Cancel',
-            style: OdysseyType.sans(14, color: AppColors.ink),
-          ),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(dialog).pop(true),
-          child: Text(
-            action,
-            style: OdysseyType.sans(
-              14,
-              color: AppColors.alert,
-              weight: FontWeight.w600,
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-  return ok ?? false;
-}
-
-void _toast(BuildContext context, String message) {
-  ScaffoldMessenger.of(context)
-    ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
-}
-
-/// Takes a plan off the schedule, after asking. What you wrote stays.
-Future<void> _removePlan(BuildContext context, PlanItem item) async {
-  final written = item.journalId != null;
-  final ok = await _confirm(
-    context,
-    title: 'Remove from schedule?',
-    body: written
-        ? '“${item.title}” comes off your schedule. What you wrote about it '
-              'stays in your journal — delete it from the Journal tab if you '
-              'want it gone.'
-        : '“${item.title}” comes off your schedule.',
-    action: 'Remove',
-  );
-  if (!ok || !context.mounted) return;
-  HapticFeedback.mediumImpact();
-  AppStore.instance.removePlan(item.id);
-  _toast(context, 'Removed from your schedule.');
-}
-
-/// Takes an event off the schedule, after asking: leaving it if it's still
-/// to come, or just tidying the calendar if it's over.
-Future<void> _removeEvent(BuildContext context, TripEvent event) async {
   final store = AppStore.instance;
-  final ended = store.hasEnded(event);
-  final ok = await _confirm(
-    context,
-    title: ended ? 'Remove from calendar?' : 'Leave this event?',
-    body: ended
-        ? 'You attended “${event.title}”. It comes off your calendar but '
-              'stays in your joined events.'
-        : 'Taking “${event.title}” off your schedule means leaving it, and '
-              'your place goes to someone else.',
-    action: ended ? 'Remove' : 'Leave',
+  final date = await showDatePicker(
+    context: context,
+    initialDate: initial,
+    firstDate: first ?? store.today.subtract(const Duration(days: 730)),
+    lastDate: store.today.add(const Duration(days: 730)),
+    helpText: help,
   );
-  if (!ok || !context.mounted) return;
-  HapticFeedback.mediumImpact();
-  final left = store.removeEventFromSchedule(event.id);
-  _toast(
-    context,
-    left
-        ? 'You left ${event.title}.'
-        : 'Off your calendar — still in your joined events.',
+  if (date == null || !context.mounted) return null;
+  final time = await showTimePicker(
+    context: context,
+    initialTime: TimeOfDay.fromDateTime(initial),
   );
+  if (time == null) return null;
+  return DateTime(date.year, date.month, date.day, time.hour, time.minute);
 }
 
-void _showEventActions(BuildContext context, PlanItem item, TripEvent event) {
-  final ended = AppStore.instance.hasEnded(event);
-  showModalBottomSheet<void>(
+Future<void> showItemActions(BuildContext context, ScheduleItem item) {
+  final store = AppStore.instance;
+  final past = item.start.isBefore(store.today);
+  final sameTimeToday = store.today.add(
+    Duration(hours: item.start.hour, minutes: item.start.minute),
+  );
+  return showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     builder: (sheet) => SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
         child: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              event.title,
-              style: OdysseyType.display(
-                24,
-                color: AppColors.ink,
-                weight: FontWeight.w500,
-              ),
+            SheetHeader(
+              item.title,
+              subtitle:
+                  '${dayLabel(item.start)} · ${timeLabel(item.start)} · '
+                  '${item.place}',
             ),
-            const SizedBox(height: 12),
-            _SheetAction(
-              icon: Icons.open_in_new,
-              label: 'View event',
-              onTap: () {
+            if (item.note != null) ...[
+              Text(
+                item.note!,
+                style: OdysseyType.sans(14, color: AppColors.body, height: 1.4),
+              ),
+              const SizedBox(height: 12),
+            ],
+            _Action(
+              icon: Icons.event_repeat_outlined,
+              title: past
+                  ? 'Move it — it didn\'t happen'
+                  : 'Move to another time',
+              subtitle: 'Choose a new date and time.',
+              onTap: () async {
                 Navigator.of(sheet).pop();
-                openEvent(context, event);
+                final when = await _pickDateTime(
+                  context,
+                  initial: past ? sameTimeToday : item.start,
+                  help: 'Move “${item.title}” to…',
+                );
+                if (when == null || !context.mounted) return;
+                final before = item.start;
+                store.moveScheduleItem(item.id, when);
+                toast(
+                  context,
+                  'Moved to ${dayLabel(when)}, ${timeLabel(when)}.',
+                  action: SnackBarAction(
+                    label: 'Undo',
+                    textColor: AppColors.accent,
+                    onPressed: () => store.moveScheduleItem(item.id, before),
+                  ),
+                );
               },
             ),
-            _SheetAction(
-              icon: ended ? Icons.event_busy_outlined : Icons.logout,
-              label: ended ? 'Remove from calendar' : 'Leave event',
+            _Action(
+              icon: Icons.replay_rounded,
+              title: 'Do it again',
+              subtitle: 'Put a copy on a new date. This one stays.',
+              onTap: () async {
+                Navigator.of(sheet).pop();
+                final when = await _pickDateTime(
+                  context,
+                  initial: sameTimeToday.add(const Duration(days: 7)),
+                  help: 'Do “${item.title}” again on…',
+                );
+                if (when == null || !context.mounted) return;
+                final copy = store.repeatScheduleItem(item.id, when);
+                toast(
+                  context,
+                  'Added again for ${dayLabel(when)}.',
+                  action: SnackBarAction(
+                    label: 'Undo',
+                    textColor: AppColors.accent,
+                    onPressed: () => store.removeScheduleItem(copy.id),
+                  ),
+                );
+              },
+            ),
+            if (!past)
+              _Action(
+                icon: Icons.edit_outlined,
+                title: 'Edit details',
+                subtitle: 'Name, place, time and who\'s coming.',
+                onTap: () {
+                  Navigator.of(sheet).pop();
+                  showScheduleEditor(context, item: item);
+                },
+              ),
+            _Action(
+              icon: Icons.delete_outline,
+              title: 'Delete',
+              subtitle: 'You can undo this straight after.',
               danger: true,
               onTap: () {
                 Navigator.of(sheet).pop();
-                _removeEvent(context, event);
+                final removed = store.removeScheduleItem(item.id);
+                toast(
+                  context,
+                  'Deleted “${item.title}”.',
+                  action: SnackBarAction(
+                    label: 'Undo',
+                    textColor: AppColors.accent,
+                    onPressed: () {
+                      if (removed != null) store.addScheduleItem(removed);
+                    },
+                  ),
+                );
               },
             ),
           ],
@@ -606,16 +502,18 @@ void _showEventActions(BuildContext context, PlanItem item, TripEvent event) {
   );
 }
 
-class _SheetAction extends StatelessWidget {
-  const _SheetAction({
+class _Action extends StatelessWidget {
+  const _Action({
     required this.icon,
-    required this.label,
+    required this.title,
+    required this.subtitle,
     required this.onTap,
     this.danger = false,
   });
 
   final IconData icon;
-  final String label;
+  final String title;
+  final String subtitle;
   final VoidCallback onTap;
   final bool danger;
 
@@ -623,240 +521,47 @@ class _SheetAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = danger ? AppColors.alert : AppColors.ink;
     return ListTile(
+      minTileHeight: 60,
       contentPadding: EdgeInsets.zero,
       leading: Icon(icon, color: color),
       title: Text(
-        label,
-        style: OdysseyType.sans(15, color: color, weight: FontWeight.w500),
+        title,
+        style: OdysseyType.sans(15, color: color, weight: FontWeight.w600),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: OdysseyType.sans(13, color: AppColors.muted),
       ),
       onTap: onTap,
     );
   }
 }
 
-/// A plan's details, and what you can do with it: write it up once you've
-/// been, read what you wrote, or take it off the schedule.
-void _showPlan(BuildContext context, PlanItem item) {
-  final store = AppStore.instance;
-  final people = [for (final id in item.peopleIds) store.person(id)];
-  final written = item.journalId == null ? null : store.entry(item.journalId!);
-  final canWrite = store.canWriteUp(item);
-  showModalBottomSheet<void>(
+/// Adds something to the schedule, or edits it.
+Future<void> showScheduleEditor(BuildContext context, {ScheduleItem? item}) {
+  return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
-    builder: (sheet) => SafeArea(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '${weekdayShort(item.start)} · ${stampLabel(item.start)} · '
-                      '${relativeDay(item.start)}'
-                  .toUpperCase(),
-              style: OdysseyType.caps(10),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              item.title,
-              style: OdysseyType.display(
-                26,
-                color: AppColors.ink,
-                weight: FontWeight.w500,
-              ),
-            ),
-            const SizedBox(height: 16),
-            _DetailLine(
-              Icons.schedule,
-              '${timeLabel(item.start)} – ${timeLabel(item.end)} · '
-              '${durationLabel(item.length)}',
-            ),
-            _DetailLine(Icons.place_outlined, item.place),
-            if (item.note != null) _DetailLine(Icons.notes, item.note!),
-            if (people.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  AvatarStack(people, size: 30, max: 5),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      people.map((p) => p.firstName).join(', '),
-                      style: OdysseyType.sans(13, color: AppColors.body),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            const SizedBox(height: 18),
-            if (written != null)
-              _WideButton(
-                icon: Icons.menu_book_outlined,
-                label: 'Open journal entry',
-                onTap: () {
-                  Navigator.of(sheet).pop();
-                  openEntry(context, written);
-                },
-              )
-            else if (canWrite)
-              _WideButton(
-                icon: Icons.edit_outlined,
-                label: 'Turn into a journal entry',
-                dark: true,
-                onTap: () {
-                  Navigator.of(sheet).pop();
-                  _writeUp(context, item);
-                },
-              )
-            else
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.tile,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  children: [
-                    const Icon(
-                      Icons.lock_clock_outlined,
-                      size: 18,
-                      color: AppColors.muted,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        'Just a plan for now. Once you\'ve been, you can turn '
-                        'it into a journal entry with photos.',
-                        style: OdysseyType.sans(
-                          12.5,
-                          color: AppColors.body,
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            const SizedBox(height: 6),
-            Center(
-              child: TextButton.icon(
-                onPressed: () {
-                  Navigator.of(sheet).pop();
-                  _removePlan(context, item);
-                },
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: const Text('Remove from schedule'),
-                style: TextButton.styleFrom(foregroundColor: AppColors.alert),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ),
+    builder: (_) => _ItemSheet(item: item),
   );
 }
 
-class _WideButton extends StatelessWidget {
-  const _WideButton({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.dark = false,
-  });
+class _ItemSheet extends StatefulWidget {
+  const _ItemSheet({this.item});
 
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool dark;
+  final ScheduleItem? item;
 
   @override
-  Widget build(BuildContext context) {
-    final fg = dark ? Colors.white : AppColors.ink;
-    return SizedBox(
-      width: double.infinity,
-      child: Material(
-        color: dark ? AppColors.ink : AppColors.card,
-        shape: StadiumBorder(
-          side: dark
-              ? BorderSide.none
-              : const BorderSide(color: AppColors.line),
-        ),
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(icon, size: 18, color: fg),
-                const SizedBox(width: 8),
-                Text(
-                  label,
-                  style: OdysseyType.sans(
-                    14.5,
-                    color: fg,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  State<_ItemSheet> createState() => _ItemSheetState();
 }
 
-class _DetailLine extends StatelessWidget {
-  const _DetailLine(this.icon, this.text);
-
-  final IconData icon;
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: AppColors.muted),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              text,
-              style: OdysseyType.sans(14, color: AppColors.body, height: 1.4),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-void _showAddPlan(BuildContext context) {
-  showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    builder: (_) => const _AddPlanSheet(),
-  );
-}
-
-class _AddPlanSheet extends StatefulWidget {
-  const _AddPlanSheet();
-
-  @override
-  State<_AddPlanSheet> createState() => _AddPlanSheetState();
-}
-
-class _AddPlanSheetState extends State<_AddPlanSheet> {
-  final _title = TextEditingController();
-  final _place = TextEditingController();
-  DateTime _day = Sample.today;
-  TimeOfDay _time = const TimeOfDay(hour: 9, minute: 0);
-  PlanKind _kind = PlanKind.travel;
+class _ItemSheetState extends State<_ItemSheet> {
+  final _store = AppStore.instance;
+  late final _title = TextEditingController(text: widget.item?.title ?? '');
+  late final _place = TextEditingController(text: widget.item?.place ?? '');
+  late DateTime _when =
+      widget.item?.start ?? _store.today.add(const Duration(days: 1, hours: 9));
+  late List<String> _with = [...?widget.item?.peopleIds];
 
   @override
   void dispose() {
@@ -866,49 +571,43 @@ class _AddPlanSheetState extends State<_AddPlanSheet> {
   }
 
   void _save() {
-    final store = AppStore.instance;
-    store.addPlan(
-      PlanItem(
-        id: store.newId('plan'),
-        title: _title.text.trim(),
-        kind: _kind,
-        start: _day.add(Duration(hours: _time.hour, minutes: _time.minute)),
-        length: const Duration(hours: 1),
-        place: _place.text.trim().isEmpty
-            ? 'Somewhere new'
-            : _place.text.trim(),
-      ),
-    );
+    final place = _place.text.trim().isEmpty
+        ? 'No place set'
+        : _place.text.trim();
+    final existing = widget.item;
+    if (existing == null) {
+      _store.addScheduleItem(
+        ScheduleItem(
+          id: _store.newId('sc'),
+          title: _title.text.trim(),
+          place: place,
+          start: _when,
+          peopleIds: _with,
+        ),
+      );
+    } else {
+      _store
+        ..removeScheduleItem(existing.id)
+        ..addScheduleItem(
+          existing.copyWith(
+            title: _title.text.trim(),
+            place: place,
+            start: _when,
+            peopleIds: _with,
+          ),
+        );
+    }
     HapticFeedback.mediumImpact();
-    final messenger = ScaffoldMessenger.of(context);
     Navigator.of(context).pop();
-    messenger.showSnackBar(
-      SnackBar(content: Text('Added to ${dayLabel(_day)}.')),
+    toast(
+      context,
+      existing == null ? 'Added for ${dayLabel(_when)}.' : 'Saved.',
     );
   }
 
   @override
   Widget build(BuildContext context) {
     final ready = _title.text.trim().isNotEmpty;
-    Widget picker(IconData icon, String label, VoidCallback onTap) => Expanded(
-      child: AppCard(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-        onTap: onTap,
-        child: Row(
-          children: [
-            Icon(icon, size: 18, color: AppColors.muted),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                label,
-                style: OdysseyType.sans(14, color: AppColors.ink),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       child: SafeArea(
@@ -918,93 +617,60 @@ class _AddPlanSheetState extends State<_AddPlanSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                'Add a plan',
-                style: OdysseyType.display(
-                  26,
-                  color: AppColors.ink,
-                  weight: FontWeight.w500,
-                ),
+              SheetHeader(
+                widget.item == null ? 'Add to schedule' : 'Edit',
+                subtitle: 'For a whole trip with stops, make a plan instead.',
               ),
-              const SizedBox(height: 16),
               SoftField(
                 controller: _title,
-                hint: 'What are you doing?',
+                label: 'What',
+                hint: 'e.g. Sleeper bus to Hà Giang',
                 onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 12),
               SoftField(
                 controller: _place,
-                hint: 'Where?',
+                label: 'Where (optional)',
+                hint: 'e.g. Mỹ Đình bus station',
                 icon: Icons.place_outlined,
                 textCapitalization: TextCapitalization.words,
               ),
               const SizedBox(height: 12),
-              Row(
-                children: [
-                  picker(
-                    Icons.calendar_today_outlined,
-                    dayLabel(_day),
-                    () async {
-                      final picked = await showDatePicker(
-                        context: context,
-                        initialDate: _day,
-                        firstDate: Sample.today,
-                        lastDate: Sample.today.add(const Duration(days: 365)),
-                      );
-                      if (picked != null) setState(() => _day = picked);
-                    },
-                  ),
-                  const SizedBox(width: 10),
-                  picker(Icons.schedule, _time.format(context), () async {
-                    final picked = await showTimePicker(
-                      context: context,
-                      initialTime: _time,
-                    );
-                    if (picked != null) setState(() => _time = picked);
-                  }),
-                ],
+              PickerTile(
+                label: 'When',
+                value: '${dayLabel(_when)} · ${timeLabel(_when)}',
+                icon: Icons.schedule,
+                onTap: () async {
+                  final picked = await _pickDateTime(
+                    context,
+                    initial: _when,
+                    help: 'When is it?',
+                    first: _store.today,
+                  );
+                  if (picked != null) setState(() => _when = picked);
+                },
               ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final k in PlanKind.values.where(
-                    (k) => k != PlanKind.event,
-                  ))
-                    ChoiceChip(
-                      label: Text(k.label),
-                      avatar: Icon(k.icon, size: 16),
-                      selected: k == _kind,
-                      onSelected: (_) {
-                        setState(() => _kind = k);
-                      },
-                      showCheckmark: false,
-                      selectedColor: AppColors.sage,
-                      backgroundColor: AppColors.card,
-                      side: const BorderSide(color: AppColors.line),
-                      labelStyle: OdysseyType.sans(13, color: AppColors.ink),
-                    ),
-                ],
+              const SizedBox(height: 12),
+              PickerTile(
+                label: 'With',
+                value: _with.isEmpty
+                    ? 'Just me'
+                    : _with.map((id) => _store.person(id).firstName).join(', '),
+                icon: Icons.group_outlined,
+                onTap: () async {
+                  final picked = await pickFriends(
+                    context,
+                    title: 'Who\'s coming?',
+                    selected: _with,
+                  );
+                  if (picked != null) setState(() => _with = picked);
+                },
               ),
-              const SizedBox(height: 18),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.ink,
-                  disabledBackgroundColor: AppColors.line,
-                  shape: const StadiumBorder(),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
+              const SizedBox(height: 20),
+              PrimaryButton(
+                label: widget.item == null ? 'Add to schedule' : 'Save',
+                disabledLabel: 'Say what it is to continue',
                 onPressed: ready ? _save : null,
-                child: Text(
-                  'Add to schedule',
-                  style: OdysseyType.sans(
-                    14.5,
-                    color: ready ? Colors.white : AppColors.muted,
-                    weight: FontWeight.w600,
-                  ),
-                ),
               ),
             ],
           ),
