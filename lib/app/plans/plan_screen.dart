@@ -12,6 +12,7 @@ import '../../widgets/photo.dart';
 import '../../widgets/photo_tools.dart';
 import '../../widgets/ui.dart';
 import '../shared/interactions.dart';
+import '../shared/safety.dart';
 import 'plan_sheets.dart';
 
 export 'plan_sheets.dart' show documentPlanDay, showNewPlan;
@@ -72,6 +73,15 @@ class PlanScreen extends StatelessWidget {
                         icon: Icons.delete_outline,
                         tooltip: 'Delete plan',
                         onTap: () => _delete(context, plan),
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(0, 4, 8, 4),
+                      child: RoundIconButton(
+                        icon: Icons.more_horiz_rounded,
+                        tooltip: 'More: report or block',
+                        onTap: () => showPostMenu(context, plan),
                       ),
                     ),
                 ],

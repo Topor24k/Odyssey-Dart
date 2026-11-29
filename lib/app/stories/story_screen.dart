@@ -10,6 +10,7 @@ import '../../widgets/photo_tools.dart';
 import '../../widgets/rich_text.dart';
 import '../routes.dart';
 import '../shared/interactions.dart';
+import '../shared/safety.dart';
 import 'story_editor.dart';
 
 /// A story read in full, like an article: cover, title, who wrote it and
@@ -65,6 +66,15 @@ class StoryScreen extends StatelessWidget {
                         icon: Icons.delete_outline,
                         tooltip: 'Delete story',
                         onTap: () => _delete(context, story),
+                      ),
+                    )
+                  else
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(0, 4, 8, 4),
+                      child: RoundIconButton(
+                        icon: Icons.more_horiz_rounded,
+                        tooltip: 'More: report or block',
+                        onTap: () => showPostMenu(context, story),
                       ),
                     ),
                 ],

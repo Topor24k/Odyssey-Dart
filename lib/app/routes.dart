@@ -6,6 +6,7 @@ import 'community/community_screen.dart';
 import 'community/edit_profile_screen.dart';
 import 'community/profile_screen.dart';
 import 'insights/insights_screen.dart';
+import 'legal_screen.dart';
 import 'plans/plan_screen.dart';
 import 'plans/plans_screen.dart';
 import 'schedule/schedule_screen.dart';
@@ -23,6 +24,9 @@ Future<void> openProfile(BuildContext context, Person person) =>
 
 Future<void> openEditProfile(BuildContext context) =>
     Navigator.of(context).push(softRoute((_) => const EditProfileScreen()));
+
+Future<void> openLegal(BuildContext context) =>
+    Navigator.of(context).push(softRoute((_) => const LegalScreen()));
 
 Future<void> openCommunity(BuildContext context) =>
     Navigator.of(context).push(softRoute((_) => const CommunityScreen()));

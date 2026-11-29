@@ -10,6 +10,7 @@ import '../../widgets/motion.dart';
 import '../../widgets/ui.dart';
 import '../routes.dart';
 import 'reaction_popup.dart';
+import 'safety.dart';
 
 void toast(BuildContext context, String message, {SnackBarAction? action}) {
   ScaffoldMessenger.of(context)
@@ -316,6 +317,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                             children: [
                               for (final c in threads) ...[
                                 _CommentTile(
+                                  postId: widget.postId,
                                   comment: c,
                                   replying: _replyTo?.id == c.id,
                                   onReply: () => _reply(c),
@@ -325,6 +327,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                                   c.id,
                                 ))
                                   _CommentTile(
+                                    postId: widget.postId,
                                     comment: r,
                                     replying: _replyTo?.id == r.id,
                                     onReply: () => _reply(r),
@@ -434,11 +437,13 @@ class _CommentsSheetState extends State<_CommentsSheet> {
 /// One comment: who and when, what they said, then React and Reply.
 class _CommentTile extends StatelessWidget {
   const _CommentTile({
+    required this.postId,
     required this.comment,
     required this.onReply,
     this.replying = false,
   });
 
+  final String postId;
   final Comment comment;
   final VoidCallback onReply;
 
@@ -514,6 +519,86 @@ class _CommentTile extends StatelessWidget {
                       const Spacer(),
                       if (total > 0)
                         _ReactionTally(counts: counts, total: total),
+                      if (comment.authorId == 'me')
+                        IconButton(
+                          tooltip: 'Delete your comment',
+                          icon: Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                            color: AppColors.muted,
+                          ),
+                          constraints: const BoxConstraints(
+                            minWidth: 44,
+                            minHeight: 44,
+                          ),
+                          onPressed: () async {
+                            final ok = await confirmAction(
+                              context,
+                              title: 'Delete your comment?',
+                              body: comment.isReply
+                                  ? 'It will be gone for everyone.'
+                                  : 'It will be gone for everyone, with the '
+                                        'replies under it.',
+                              action: 'Delete',
+                            );
+                            if (ok) store.deleteComment(postId, comment.id);
+                          },
+                        )
+                      else
+                        IconButton(
+                          tooltip: 'More: report or block',
+                          icon: Icon(
+                            Icons.more_horiz_rounded,
+                            size: 18,
+                            color: AppColors.muted,
+                          ),
+                          constraints: const BoxConstraints(
+                            minWidth: 44,
+                            minHeight: 44,
+                          ),
+                          onPressed: () => showModalBottomSheet<void>(
+                            context: context,
+                            builder: (sheet) => SafeArea(
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  20,
+                                  0,
+                                  20,
+                                  16,
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ListRow(
+                                      icon: Icons.flag_outlined,
+                                      title: 'Report comment',
+                                      subtitle:
+                                          'Tell us if it breaks the rules',
+                                      onTap: () {
+                                        Navigator.of(sheet).pop();
+                                        showReportSheet(
+                                          context,
+                                          target: ReportTarget.comment,
+                                          id: comment.id,
+                                          about: who,
+                                        );
+                                      },
+                                    ),
+                                    ListRow(
+                                      icon: Icons.block_rounded,
+                                      title: 'Block ${who.firstName}',
+                                      subtitle: 'Hide everything from them',
+                                      onTap: () {
+                                        Navigator.of(sheet).pop();
+                                        confirmBlock(context, who);
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),

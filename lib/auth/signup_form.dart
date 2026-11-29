@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../data/backend.dart';
+import '../app/routes.dart';
 import 'auth_widgets.dart';
 import 'validators.dart';
 
@@ -163,6 +164,20 @@ class _SignUpFormState extends State<SignUpForm>
                           'to sign up'
                     : 'By signing up you agree to the terms of service and '
                           'privacy policy',
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => openLegal(context),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: const Size(48, 44),
+                ),
+                child: const Text(
+                  'Read the terms and privacy policy',
+                  style: TextStyle(decoration: TextDecoration.underline),
+                ),
               ),
             ),
             if (_error != null) ...[

@@ -9,7 +9,7 @@ import 'intro_prefs.dart';
 import 'models.dart';
 import 'remote.dart';
 
-export 'remote.dart' show FriendStatus;
+export 'remote.dart' show FriendStatus, ReportTarget;
 
 /// What a reminder card on Home asks you to do.
 enum NudgeKind { documentDay, postPlan, finishDraft }
@@ -125,6 +125,9 @@ class AppStore extends ChangeNotifier {
       _saved
         ..clear()
         ..addAll(s.saved);
+      _blocked
+        ..clear()
+        ..addAll(s.blocked);
       _loaded = true;
     } on Object catch (e) {
       _report(e, 'Couldn\'t load your journal. Pull down on Home to retry.');
@@ -150,6 +153,7 @@ class AppStore extends ChangeNotifier {
     _comments.clear();
     _commentReactions.clear();
     _saved.clear();
+    _blocked.clear();
     _dismissed.clear();
     tab.value = 0;
     notifyListeners();
@@ -275,7 +279,10 @@ class AppStore extends ChangeNotifier {
   }
 
   /// Travellers to discover, for Community. Empty until [loadDirectory].
-  List<Person> get directory => List.unmodifiable(_directory);
+  List<Person> get directory => [
+    for (final p in _directory)
+      if (!isBlocked(p.id)) p,
+  ];
 
   Future<void> loadDirectory() async {
     try {
@@ -298,8 +305,9 @@ class AppStore extends ChangeNotifier {
 
   Story? story(String id) => _stories.where((s) => s.id == id).firstOrNull;
 
+  /// Published stories, newest first — none by people you've blocked.
   List<Story> get publishedStories =>
-      _stories.where((s) => s.published).toList()
+      _stories.where((s) => s.published && !s.writerIds.any(isBlocked)).toList()
         ..sort((a, b) => b.postedAt.compareTo(a.postedAt));
 
   /// Stories you wrote or co-wrote, newest first.
@@ -363,7 +371,8 @@ class AppStore extends ChangeNotifier {
     });
   }
 
-  List<TripPlan> get postedPlans => _plans.where((p) => p.posted).toList();
+  List<TripPlan> get postedPlans =>
+      _plans.where((p) => p.posted && !isBlocked(p.authorId)).toList();
 
   TripPlan createPlan({
     required String title,
@@ -599,8 +608,25 @@ class AppStore extends ChangeNotifier {
     return counts;
   }
 
-  /// Every comment on a post, replies included, oldest first.
-  List<Comment> comments(String postId) => _comments[postId] ?? const [];
+  /// Every comment on a post, replies included, oldest first — none by
+  /// people you've blocked.
+  List<Comment> comments(String postId) => [
+    for (final c in _comments[postId] ?? const <Comment>[])
+      if (!isBlocked(c.authorId)) c,
+  ];
+
+  /// Deletes your comment, and the replies under it.
+  void deleteComment(String postId, String commentId) {
+    final list = _comments[postId];
+    if (list == null) return;
+    list.removeWhere((c) => c.id == commentId || c.parentId == commentId);
+    notifyListeners();
+    _sync(
+      'comment:$commentId',
+      () => remote.deleteComment(commentId),
+      failure: 'Couldn\'t delete your comment. Check your connection.',
+    );
+  }
 
   /// The comments that start a thread, oldest first.
   List<Comment> threads(String postId) => [
@@ -812,7 +838,7 @@ class AppStore extends ChangeNotifier {
 
   List<Person> get friends => [
     for (final e in _friends.entries)
-      if (e.value == FriendStatus.friends) person(e.key),
+      if (e.value == FriendStatus.friends && !isBlocked(e.key)) person(e.key),
   ];
 
   /// People who've asked to be your friend.
@@ -848,6 +874,50 @@ class AppStore extends ChangeNotifier {
     if (_friends.remove(personId) == null) return;
     notifyListeners();
     _sync('friend:$personId', () => remote.removeFriend(personId));
+  }
+
+  // Safety ───────────────────────────────────────────────────────────────
+
+  final Set<String> _blocked = {};
+
+  bool isBlocked(String personId) => _blocked.contains(personId);
+
+  /// People you've blocked, to unblock from your profile.
+  List<Person> get blocked => [for (final id in _blocked) person(id)];
+
+  /// Hides everything from [personId] and stops them commenting on,
+  /// reacting to or befriending you. Ends any friendship.
+  void block(String personId) {
+    if (personId == 'me' || !_blocked.add(personId)) return;
+    _friends.remove(personId);
+    notifyListeners();
+    _syncBlock(personId);
+  }
+
+  void unblock(String personId) {
+    if (!_blocked.remove(personId)) return;
+    notifyListeners();
+    _syncBlock(personId);
+  }
+
+  /// Saves whichever way it ended up, however many taps it took.
+  void _syncBlock(String personId) => _sync(
+    'block:$personId',
+    () =>
+        isBlocked(personId) ? remote.block(personId) : remote.unblock(personId),
+  );
+
+  /// Sends a report for review. Throws if it couldn't be sent, so the
+  /// screen can say so.
+  Future<void> report(ReportTarget target, String id, String reason) =>
+      remote.report(target, id, reason);
+
+  /// Deletes your account and everything in it, then forgets it here.
+  /// Throws if it couldn't be done.
+  Future<void> deleteAccount() async {
+    await flush();
+    await remote.deleteAccount();
+    reset();
   }
 
   // Map ──────────────────────────────────────────────────────────────────

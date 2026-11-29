@@ -25,7 +25,7 @@ class PosterTiles extends StatelessWidget {
           ? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
           : 'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
       retinaMode: RetinaMode.isHighDensity(context),
-      userAgentPackageName: 'com.odyssey.journal',
+      userAgentPackageName: 'com.kayeen.odyssey',
       maxNativeZoom: 19,
       // Maps can be built while hidden in a tab; faded-in tiles that load
       // then never finish fading, so show them as soon as they arrive.

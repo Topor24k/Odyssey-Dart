@@ -6,9 +6,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/photo.dart';
 import 'backend.dart';
 import 'models.dart';
+import 'photo_safety.dart';
 
 /// How a friendship looks from your side.
 enum FriendStatus { none, requested, incoming, friends }
+
+/// What can be reported.
+enum ReportTarget { story, plan, comment, person }
 
 /// Everything the app shows, as loaded after signing in.
 class Snapshot {
@@ -23,6 +27,7 @@ class Snapshot {
     this.comments = const {},
     this.commentReactions = const {},
     this.saved = const {},
+    this.blocked = const {},
   });
 
   final Person me;
@@ -41,6 +46,9 @@ class Snapshot {
   /// Comment id → who reacted → how.
   final Map<String, Map<String, Reaction>> commentReactions;
   final Set<String> saved;
+
+  /// People you've blocked.
+  final Set<String> blocked;
 }
 
 /// Where the app's data lives. The app uses [SupabaseRemote]; tests use
@@ -64,11 +72,19 @@ abstract class Remote {
   Future<void> deleteScheduleItem(String id);
   Future<void> setReaction(String postId, Reaction? reaction);
   Future<void> addComment(String postId, Comment comment);
+  Future<void> deleteComment(String commentId);
   Future<void> setCommentReaction(String commentId, Reaction? reaction);
   Future<void> setSaved(String postId, bool saved);
   Future<void> requestFriend(String personId);
   Future<void> acceptFriend(String personId);
   Future<void> removeFriend(String personId);
+  Future<void> block(String personId);
+  Future<void> unblock(String personId);
+  Future<void> report(ReportTarget target, String id, String reason);
+
+  /// Deletes the signed-in account and everything in it, photos included,
+  /// then signs out.
+  Future<void> deleteAccount();
 }
 
 /// Saves nothing and loads an empty journal. For tests, and for running
@@ -119,6 +135,8 @@ class OfflineRemote implements Remote {
   @override
   Future<void> addComment(String postId, Comment comment) async {}
   @override
+  Future<void> deleteComment(String commentId) async {}
+  @override
   Future<void> setCommentReaction(String commentId, Reaction? r) async {}
   @override
   Future<void> setSaved(String postId, bool saved) async {}
@@ -128,6 +146,14 @@ class OfflineRemote implements Remote {
   Future<void> acceptFriend(String personId) async {}
   @override
   Future<void> removeFriend(String personId) async {}
+  @override
+  Future<void> block(String personId) async {}
+  @override
+  Future<void> unblock(String personId) async {}
+  @override
+  Future<void> report(ReportTarget target, String id, String reason) async {}
+  @override
+  Future<void> deleteAccount() async {}
 }
 
 /// Odyssey's data in Supabase. Row-level security decides what each
@@ -193,6 +219,7 @@ class SupabaseRemote implements Remote {
       _db.from('schedule_items').select().order('starts_at'),
       _db.from('friendships').select(),
       _db.from('saves').select('post_id').eq('user_id', uid),
+      _db.from('blocks').select('blocked_id').eq('blocker_id', uid),
     ]);
 
     final meRow = results[0] as Map<String, dynamic>?;
@@ -276,6 +303,7 @@ class SupabaseRemote implements Remote {
       comments: comments,
       commentReactions: commentReactions,
       saved: {for (final r in rows(7)) r['post_id'] as String},
+      blocked: {for (final r in rows(8)) _app(r['blocked_id'] as String)},
     );
   }
 
@@ -307,15 +335,20 @@ class SupabaseRemote implements Remote {
     return [for (final r in rows) _person(r)];
   }
 
+  /// Every photo is re-saved without its hidden details (where it was
+  /// taken, when, which phone) before it leaves the phone.
   @override
   Future<String> upload(Uint8List bytes) async {
-    final (type, ext) = _imageType(bytes);
-    final path = '$_uid/${newUuid()}.$ext';
+    final clean = await cleanPhoto(bytes);
+    final path = '$_uid/${newUuid()}.jpg';
     final bucket = _db.storage.from(Backend.mediaBucket);
     await bucket.uploadBinary(
       path,
-      bytes,
-      fileOptions: FileOptions(contentType: type, cacheControl: '31536000'),
+      clean,
+      fileOptions: const FileOptions(
+        contentType: 'image/jpeg',
+        cacheControl: '31536000',
+      ),
     );
     return bucket.getPublicUrl(path);
   }
@@ -333,8 +366,19 @@ class SupabaseRemote implements Remote {
       })
       .eq('id', _uid);
 
+  /// The author saves the whole story; a co-writer can only update it (row
+  /// security lets only the author create it).
   @override
-  Future<void> saveStory(Story s) => _db.from('stories').upsert({
+  Future<void> saveStory(Story s) {
+    final row = _storyRow(s);
+    if (s.authorId == 'me') return _db.from('stories').upsert(row);
+    row
+      ..remove('author_id')
+      ..remove('created_at');
+    return _db.from('stories').update(row).eq('id', s.id);
+  }
+
+  Map<String, dynamic> _storyRow(Story s) => {
     'id': s.id,
     'author_id': _row(s.authorId),
     'collaborator_ids': s.collaboratorIds.map(_row).toList(),
@@ -358,7 +402,7 @@ class SupabaseRemote implements Remote {
     'published': s.published,
     'posted_at': s.published ? s.postedAt.toUtc().toIso8601String() : null,
     'created_at': s.createdAt.toUtc().toIso8601String(),
-  });
+  };
 
   @override
   Future<void> deleteStory(String id) =>
@@ -438,6 +482,10 @@ class SupabaseRemote implements Remote {
       });
 
   @override
+  Future<void> deleteComment(String commentId) =>
+      _db.from('comments').delete().eq('id', commentId);
+
+  @override
   Future<void> setCommentReaction(String commentId, Reaction? reaction) =>
       reaction == null
       ? _db
@@ -479,6 +527,49 @@ class SupabaseRemote implements Remote {
           'and(requester_id.eq.$me,addressee_id.eq.$them),'
           'and(requester_id.eq.$them,addressee_id.eq.$me)',
         );
+  }
+
+  @override
+  Future<void> block(String personId) async {
+    await _db.from('blocks').upsert({
+      'blocker_id': _uid,
+      'blocked_id': _row(personId),
+    });
+    await removeFriend(personId);
+  }
+
+  @override
+  Future<void> unblock(String personId) => _db
+      .from('blocks')
+      .delete()
+      .eq('blocker_id', _uid)
+      .eq('blocked_id', _row(personId));
+
+  @override
+  Future<void> report(ReportTarget target, String id, String reason) =>
+      _db.from('reports').insert({
+        'reporter_id': _uid,
+        'target_type': target.name,
+        'target_id': _row(id),
+        'reason': reason,
+      });
+
+  @override
+  Future<void> deleteAccount() async {
+    // Photos first: storage files can only be removed through Storage.
+    final bucket = _db.storage.from(Backend.mediaBucket);
+    final folder = _uid;
+    while (true) {
+      final files = await bucket.list(
+        path: folder,
+        searchOptions: const SearchOptions(limit: 100),
+      );
+      if (files.isEmpty) break;
+      await bucket.remove([for (final f in files) '$folder/${f.name}']);
+      if (files.length < 100) break;
+    }
+    await _db.rpc('delete_my_account');
+    await AuthService.signOut();
   }
 
   // Rows → the app's models ──────────────────────────────────────────────
@@ -607,22 +698,4 @@ class SupabaseRemote implements Remote {
       '${d.year.toString().padLeft(4, '0')}-'
       '${d.month.toString().padLeft(2, '0')}-'
       '${d.day.toString().padLeft(2, '0')}';
-
-  /// The image's content type and file extension, from its first bytes.
-  static (String, String) _imageType(Uint8List b) {
-    if (b.length > 3 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E) {
-      return ('image/png', 'png');
-    }
-    if (b.length > 11 &&
-        b[0] == 0x52 &&
-        b[1] == 0x49 &&
-        b[8] == 0x57 &&
-        b[9] == 0x45) {
-      return ('image/webp', 'webp');
-    }
-    if (b.length > 11 && b[4] == 0x66 && b[5] == 0x74 && b[6] == 0x79) {
-      return ('image/heic', 'heic');
-    }
-    return ('image/jpeg', 'jpg');
-  }
 }

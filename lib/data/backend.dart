@@ -14,6 +14,10 @@ abstract final class Backend {
   /// The bucket photos are uploaded to.
   static const mediaBucket = 'media';
 
+  /// Where people can write to you, shown on the privacy page. Fill this
+  /// in with a contact address before sharing the app widely.
+  static const supportEmail = '';
+
   static bool _ready = false;
 
   static Future<void> init() async {

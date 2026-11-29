@@ -3,10 +3,12 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
 import 'package:odyssey/auth/validators.dart';
 import 'package:odyssey/data/app_store.dart';
 import 'package:odyssey/data/intro_prefs.dart';
 import 'package:odyssey/data/models.dart';
+import 'package:odyssey/data/photo_safety.dart';
 import 'package:odyssey/data/remote.dart';
 import 'package:odyssey/theme/odyssey_theme.dart';
 import 'package:odyssey/widgets/kit.dart';
@@ -545,6 +547,107 @@ void main() {
     });
   });
 
+  group('Photo safety', () {
+    test('uploads lose where, when and on what phone they were taken', () {
+      final photo = img.Image(width: 40, height: 20);
+      photo.exif.imageIfd.make = 'SecretPhone';
+      photo.exif.imageIfd.orientation = 6; // Turned on its side.
+      final original = img.encodeJpg(photo);
+      String ascii(List<int> b) => String.fromCharCodes(b);
+      expect(ascii(original), contains('SecretPhone'));
+
+      final clean = stripPhotoDetails(original);
+      expect(ascii(clean), isNot(contains('SecretPhone')));
+      expect(ascii(clean), isNot(contains('Exif')));
+      final back = img.decodeJpg(clean)!;
+      // Turned upright in the pixels, since the turn was in the details.
+      expect((back.width, back.height), (20, 40));
+    });
+
+    test('something that isn\'t a photo is refused, not uploaded', () {
+      expect(
+        () => stripPhotoDetails(Uint8List.fromList([1, 2, 3, 4])),
+        throwsA(isA<UnreadablePhoto>()),
+      );
+    });
+  });
+
+  group('Blocking, reporting, deleting', () {
+    final store = AppStore.instance;
+    late RecordingRemote remote;
+
+    setUp(() async {
+      remote = RecordingRemote();
+      store.remote = remote;
+      await store.load();
+    });
+
+    test(
+      'blocking hides their posts and comments, and ends friendship',
+      () async {
+        store.saveStory(
+          Story(
+            id: 's-hana',
+            authorId: 'p-hana',
+            title: 'Hana\'s',
+            subtitle: '',
+            cover: Photos.lanHa,
+            blocks: const [],
+            place: '',
+            point: store.home,
+            createdAt: DateTime.now(),
+            postedAt: DateTime.now(),
+          ),
+        );
+        expect(store.feed.map((p) => p.id), contains('s-hana'));
+        expect(store.comments('post-1'), isNotEmpty);
+
+        store.block('p-hana');
+        await store.flush();
+        expect(store.isBlocked('p-hana'), isTrue);
+        expect(store.isFriend('p-hana'), isFalse);
+        expect(store.feed.map((p) => p.id), isNot(contains('s-hana')));
+        expect(store.comments('post-1'), isEmpty);
+        expect(store.blocked.map((p) => p.id), ['p-hana']);
+
+        store.unblock('p-hana');
+        expect(store.feed.map((p) => p.id), contains('s-hana'));
+        await store.flush();
+        expect(remote.safetyCalls, ['block p-hana', 'unblock p-hana']);
+      },
+    );
+
+    test('you can\'t block yourself', () {
+      store.block('me');
+      expect(store.isBlocked('me'), isFalse);
+    });
+
+    test('deleting a comment takes its replies with it', () async {
+      final reply = store.addComment('post-1', 'Thanks!', replyTo: 'c1');
+      final mine = store.addComment('post-1', 'Mine.');
+      store.deleteComment('post-1', 'c1');
+      final left = store.comments('post-1').map((c) => c.id);
+      expect(left, isNot(contains('c1')));
+      expect(left, isNot(contains(reply.id)));
+      expect(left, contains(mine.id));
+      await store.flush();
+      expect(remote.safetyCalls, contains('delete comment c1'));
+    });
+
+    test('reports go to the server', () async {
+      await store.report(ReportTarget.comment, 'c1', 'Spam or a scam');
+      expect(remote.safetyCalls, ['report comment c1 Spam or a scam']);
+    });
+
+    test('deleting the account removes it and forgets everything', () async {
+      store.saveStory(draft(store, 's-bye'));
+      await store.deleteAccount();
+      expect(remote.safetyCalls, ['delete account']);
+      expect(store.story('s-bye'), isNull);
+      expect(store.loaded, isFalse);
+    });
+  });
+
   group('Reminders', () {
     final store = AppStore.instance;
 
@@ -707,6 +810,7 @@ class RecordingRemote extends OfflineRemote {
   final saves = <(String, bool)>[];
   final friendCalls = <String>[];
   final profiles = <Person>[];
+  final safetyCalls = <String>[];
 
   @override
   Future<Snapshot> load() async => Snapshot(
@@ -769,6 +873,20 @@ class RecordingRemote extends OfflineRemote {
   @override
   Future<void> removeFriend(String personId) async =>
       friendCalls.add('remove $personId');
+  @override
+  Future<void> block(String personId) async =>
+      safetyCalls.add('block $personId');
+  @override
+  Future<void> unblock(String personId) async =>
+      safetyCalls.add('unblock $personId');
+  @override
+  Future<void> deleteComment(String commentId) async =>
+      safetyCalls.add('delete comment $commentId');
+  @override
+  Future<void> report(ReportTarget target, String id, String reason) async =>
+      safetyCalls.add('report ${target.name} $id $reason');
+  @override
+  Future<void> deleteAccount() async => safetyCalls.add('delete account');
 }
 
 /// Like being offline: every save fails.

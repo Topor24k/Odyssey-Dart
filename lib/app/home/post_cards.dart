@@ -7,6 +7,7 @@ import '../../widgets/kit.dart';
 import '../../widgets/photo.dart';
 import '../routes.dart';
 import '../shared/interactions.dart';
+import '../shared/safety.dart';
 
 /// A feed post: a story or a travelled plan.
 class PostCard extends StatelessWidget {
@@ -24,8 +25,14 @@ class PostCard extends StatelessWidget {
 
 /// Who posted it and when, at the top of a card.
 class _Byline extends StatelessWidget {
-  const _Byline({required this.ids, required this.when, required this.kind});
+  const _Byline({
+    required this.post,
+    required this.ids,
+    required this.when,
+    required this.kind,
+  });
 
+  final Shareable post;
   final List<String> ids;
   final DateTime when;
   final String kind;
@@ -74,6 +81,13 @@ class _Byline extends StatelessWidget {
               ],
             ),
           ),
+          if (post.authorId != 'me')
+            IconButton(
+              onPressed: () => showPostMenu(context, post),
+              tooltip: 'More: report or block',
+              icon: Icon(Icons.more_horiz_rounded, color: AppColors.muted),
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+            ),
         ],
       ),
     );
@@ -96,6 +110,7 @@ class StoryCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _Byline(
+            post: story,
             ids: story.writerIds,
             when: story.postedAt,
             kind: story.collaboratorIds.isEmpty
@@ -191,6 +206,7 @@ class PlanCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           _Byline(
+            post: plan,
             ids: [plan.authorId, ...plan.companionIds],
             when: plan.postedAt,
             kind: 'Travel plan',

@@ -10,7 +10,9 @@ import '../../widgets/kit.dart';
 import '../../widgets/photo.dart';
 import '../../widgets/ui.dart';
 import '../routes.dart';
+import '../../intro/welcome_screen.dart';
 import '../shared/interactions.dart';
+import '../shared/safety.dart';
 import 'reminder_settings.dart';
 
 /// A traveller's profile — or yours, with your settings grouped below.
@@ -56,6 +58,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
     navigator.pushAndRemoveUntil(
       MaterialPageRoute<void>(builder: (_) => const AuthScreen()),
       (_) => false,
+    );
+  }
+
+  Future<void> _deleteAccount() async {
+    final navigator = Navigator.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    if (!await showDeleteAccount(context)) return;
+    navigator.pushAndRemoveUntil(
+      MaterialPageRoute<void>(builder: (_) => const WelcomeScreen()),
+      (_) => false,
+    );
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Your account and everything in it is gone.'),
+      ),
     );
   }
 
@@ -114,10 +131,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       ),
                     ],
                     const SizedBox(height: AppSpace.l),
-                    if (!_isMe)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: FriendButton(person),
+                    if (!_isMe && _store.isBlocked(person.id))
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'You\'ve blocked ${person.firstName}.',
+                              style: OdysseyType.sans(
+                                15,
+                                color: AppColors.muted,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => _store.unblock(person.id),
+                            child: const Text('Unblock'),
+                          ),
+                        ],
+                      )
+                    else if (!_isMe)
+                      Row(
+                        children: [
+                          FriendButton(person),
+                          const SizedBox(width: AppSpace.s),
+                          IconButton(
+                            onPressed: () => showPersonMenu(context, person),
+                            tooltip: 'More: report or block',
+                            icon: const Icon(Icons.more_horiz_rounded),
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                          ),
+                        ],
                       ),
                   ],
                 ),
@@ -187,10 +233,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                             onTap: () => openEditProfile(context),
                           ),
                           _Row(
+                            icon: Icons.block_rounded,
+                            label: 'Blocked people',
+                            value: _store.blocked.isEmpty
+                                ? 'None'
+                                : '${_store.blocked.length}',
+                            onTap: () => showBlockedPeople(context),
+                          ),
+                          _Row(
+                            icon: Icons.shield_outlined,
+                            label: 'Privacy & terms',
+                            onTap: () => openLegal(context),
+                          ),
+                          _Row(
                             icon: Icons.logout_rounded,
                             label: 'Sign out',
                             danger: true,
                             onTap: _signOut,
+                          ),
+                          _Row(
+                            icon: Icons.delete_forever_outlined,
+                            label: 'Delete account',
+                            danger: true,
+                            onTap: _deleteAccount,
                           ),
                         ],
                       ),
