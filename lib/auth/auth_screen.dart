@@ -3,19 +3,20 @@ import 'package:flutter/services.dart';
 
 import '../app/app_shell.dart';
 import '../data/app_store.dart';
-import '../data/intro_prefs.dart';
-import '../intro/intro_screen.dart';
+import '../intro/reminders_setup.dart';
+import 'auth_widgets.dart' show Mist;
 import 'auth_widgets.dart';
 import 'login_form.dart';
 import 'signup_form.dart';
 
 enum AuthMode { signIn, signUp }
 
-/// Log in and sign up, in a minimalist style: serif titles on the cream
-/// page, underline fields and pill buttons. The two forms cross-fade.
+/// Log in and sign up, in a minimalist style: big titles on the page
+/// colour, underline fields and pill buttons. The two forms cross-fade.
 ///
-/// After signing up, the intro tour plays; after logging in it plays again
-/// until "Don't show this again" is ticked.
+/// Opened from the welcome tour (or straight from the splash when the tour
+/// is off). After signing up you choose your reminders; after logging in you
+/// go straight to the journal.
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key, this.initialMode = AuthMode.signIn});
 
@@ -28,6 +29,9 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   late AuthMode _mode = widget.initialMode;
   final _scroll = ScrollController();
+
+  /// Put into the log in form, e.g. after signing up.
+  String _prefillEmail = '';
 
   /// The first form waits a beat after launch before it staggers in.
   bool _firstForm = true;
@@ -54,19 +58,44 @@ class _AuthScreenState extends State<AuthScreen> {
     }
   }
 
-  /// Into the app, by way of the intro tour when it's due.
+  /// Into the app, once the journal has loaded — by way of choosing
+  /// reminders, after signing up. Clears the welcome tour and this screen
+  /// off the back stack.
   Future<void> _enterJournal(String name, {required bool signedUp}) async {
     HapticFeedback.mediumImpact();
-    AppStore.instance.signIn(name);
-    final intro = await IntroPrefs.shouldShow(afterSignUp: signedUp);
+    await AppStore.instance.load();
     if (!mounted) return;
-    Navigator.of(context).pushReplacement(
+    Navigator.of(context).pushAndRemoveUntil(
       PageRouteBuilder<void>(
         transitionDuration: const Duration(milliseconds: 600),
         pageBuilder: (context, _, _) =>
-            intro ? IntroScreen(name: name) : const AppShell(),
+            signedUp ? RemindersSetupScreen(name: name) : const AppShell(),
         transitionsBuilder: (context, animation, _, child) =>
             FadeTransition(opacity: animation, child: child),
+      ),
+      (_) => false,
+    );
+  }
+
+  /// The account needs its email confirmed before it can be used.
+  Future<void> _confirmEmail(String email) async {
+    setState(() => _prefillEmail = email);
+    _switchTo(AuthMode.signIn);
+    await showDialog<void>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Check your inbox'),
+        content: Text(
+          'We sent a link to $email. Open it to confirm your account, then '
+          'log in here.',
+          style: TextStyle(color: Mist.soft, height: 1.45),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(),
+            child: const Text('OK'),
+          ),
+        ],
       ),
     );
   }
@@ -77,7 +106,9 @@ class _AuthScreenState extends State<AuthScreen> {
     final entranceDelay = Duration(milliseconds: _firstForm ? 150 : 60);
 
     return PopScope(
-      canPop: !signUp,
+      // Back from sign up returns to log in — unless sign up is where you
+      // came in, from the welcome tour.
+      canPop: !signUp || widget.initialMode == AuthMode.signUp,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _switchTo(AuthMode.signIn);
       },
@@ -122,9 +153,11 @@ class _AuthScreenState extends State<AuthScreen> {
                                     onLogIn: () => _switchTo(AuthMode.signIn),
                                     onCreated: (name) =>
                                         _enterJournal(name, signedUp: true),
+                                    onConfirmEmail: _confirmEmail,
                                   )
                                 : LoginForm(
-                                    key: const ValueKey(AuthMode.signIn),
+                                    key: ValueKey('signIn-$_prefillEmail'),
+                                    initialEmail: _prefillEmail,
                                     entranceDelay: entranceDelay,
                                     onSignUp: () => _switchTo(AuthMode.signUp),
                                     onSignedIn: (name) =>

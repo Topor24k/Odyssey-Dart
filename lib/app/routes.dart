@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../data/models.dart';
 import '../widgets/motion.dart';
 import 'community/community_screen.dart';
+import 'community/edit_profile_screen.dart';
 import 'community/profile_screen.dart';
 import 'insights/insights_screen.dart';
 import 'plans/plan_screen.dart';
@@ -19,6 +20,9 @@ Future<void> openPlan(BuildContext context, String planId) =>
 
 Future<void> openProfile(BuildContext context, Person person) =>
     Navigator.of(context).push(softRoute((_) => ProfileScreen(person: person)));
+
+Future<void> openEditProfile(BuildContext context) =>
+    Navigator.of(context).push(softRoute((_) => const EditProfileScreen()));
 
 Future<void> openCommunity(BuildContext context) =>
     Navigator.of(context).push(softRoute((_) => const CommunityScreen()));

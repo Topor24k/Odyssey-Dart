@@ -410,3 +410,30 @@ class FooterPrompt extends StatelessWidget {
     );
   }
 }
+
+/// Why the last try didn't work, read out to screen readers as it appears.
+class AuthError extends StatelessWidget {
+  const AuthError(this.message, {super.key});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.error_outline_rounded, size: 18, color: Mist.error),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              message,
+              style: OdysseyType.sans(13, color: Mist.error, height: 1.4),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

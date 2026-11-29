@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../data/app_store.dart';
 import '../../data/models.dart';
-import '../../data/sample.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/motion.dart';
@@ -22,6 +21,18 @@ class _CommunityScreenState extends State<CommunityScreen> {
   final _store = AppStore.instance;
   final _search = TextEditingController();
   int _tab = 0;
+  bool _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    await _store.loadDirectory();
+    if (mounted) setState(() => _loading = false);
+  }
 
   @override
   void dispose() {
@@ -42,135 +53,173 @@ class _CommunityScreenState extends State<CommunityScreen> {
     return ListenableBuilder(
       listenable: _store,
       builder: (context, _) {
-        final friends = Sample.people
-            .where((p) => _store.statusOf(p.id) == FriendStatus.friends)
+        final friends = _store.friends;
+        final requests = _store.friendRequests;
+        final everyone = {
+          for (final p in [..._store.directory, ...friends, ...requests])
+            p.id: p,
+        }.values.toList();
+        final suggested = everyone
+            .where((p) => _store.statusOf(p.id) == FriendStatus.none)
+            .take(12)
             .toList();
-        final others = Sample.people
-            .where((p) => _store.statusOf(p.id) != FriendStatus.friends)
-            .toList();
-        final suggested = [...others]
-          ..sort((a, b) => b.mutuals.compareTo(a.mutuals));
-        final listed = (_tab == 0 ? Sample.people : friends)
+        final listed = (_tab == 0 ? everyone : friends)
             .where(_matches)
             .toList();
         final searching = _search.text.trim().isNotEmpty;
 
         return Scaffold(
-          body: CustomScrollView(
-            slivers: [
-              SliverToBoxAdapter(
-                child: SafeArea(
-                  bottom: false,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 10),
-                          child: RoundIconButton(
-                            icon: Icons.arrow_back,
-                            tooltip: 'Back',
-                            size: 42,
-                            onTap: () => Navigator.of(context).maybePop(),
-                          ),
-                        ),
-                        ScreenHeader(
-                          title: 'Community',
-                          subtitle: 'Find your people on the road.',
-                          trailing: GestureDetector(
-                            onTap: () => openProfile(context, _store.me),
-                            child: Avatar(_store.me, size: 44),
-                          ),
-                        ),
-                        const SizedBox(height: 18),
-                        SoftField(
-                          controller: _search,
-                          hint: 'Search by name, place or travel style',
-                          icon: Icons.search,
-                          textCapitalization: TextCapitalization.none,
-                          onChanged: (_) => setState(() {}),
-                        ),
-                        const SizedBox(height: 14),
-                        Segmented(
-                          options: ['Discover', 'Friends (${friends.length})'],
-                          selected: _tab,
-                          onChanged: (i) => setState(() => _tab = i),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-              if (_tab == 0 && !searching && suggested.isNotEmpty) ...[
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(20, 24, 20, 12),
-                    child: SectionHeader(
-                      'Fellow wayfarers',
-                      trailingText: 'Suggested',
-                    ),
-                  ),
-                ),
+          body: RefreshIndicator(
+            onRefresh: _refresh,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
                 SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: 236,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      itemCount: suggested.length,
-                      separatorBuilder: (_, _) => const SizedBox(width: 12),
-                      itemBuilder: (context, i) => Reveal(
-                        index: i,
-                        child: _SuggestionCard(person: suggested[i]),
+                  child: SafeArea(
+                    bottom: false,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: RoundIconButton(
+                              icon: Icons.arrow_back,
+                              tooltip: 'Back',
+                              size: 42,
+                              onTap: () => Navigator.of(context).maybePop(),
+                            ),
+                          ),
+                          ScreenHeader(
+                            title: 'Community',
+                            subtitle: 'Find your people on the road.',
+                            trailing: GestureDetector(
+                              onTap: () => openProfile(context, _store.me),
+                              child: Avatar(_store.me, size: 44),
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          SoftField(
+                            controller: _search,
+                            hint: 'Search by name, place or travel style',
+                            icon: Icons.search,
+                            textCapitalization: TextCapitalization.none,
+                            onChanged: (_) => setState(() {}),
+                          ),
+                          const SizedBox(height: 14),
+                          Segmented(
+                            options: [
+                              'Discover',
+                              'Friends (${friends.length})',
+                            ],
+                            selected: _tab,
+                            onChanged: (i) => setState(() => _tab = i),
+                          ),
+                        ],
                       ),
                     ),
+                  ),
+                ),
+                if (requests.isNotEmpty && !searching) ...[
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+                      child: SectionHeader(
+                        'Friend requests',
+                        trailingText: '${requests.length}',
+                      ),
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    sliver: SliverList.separated(
+                      itemCount: requests.length,
+                      itemBuilder: (context, i) =>
+                          _PersonRow(person: requests[i]),
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    ),
+                  ),
+                ],
+                if (_tab == 0 && !searching && suggested.isNotEmpty) ...[
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.fromLTRB(20, 24, 20, 12),
+                      child: SectionHeader(
+                        'Fellow wayfarers',
+                        trailingText: 'Suggested',
+                      ),
+                    ),
+                  ),
+                  SliverToBoxAdapter(
+                    child: SizedBox(
+                      height: 236,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        itemCount: suggested.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 12),
+                        itemBuilder: (context, i) => Reveal(
+                          index: i,
+                          child: _SuggestionCard(person: suggested[i]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
+                    child: SectionHeader(
+                      searching
+                          ? 'Results'
+                          : (_tab == 0 ? 'All wayfarers' : 'Your friends'),
+                      trailingText: '${listed.length}',
+                    ),
+                  ),
+                ),
+                if (listed.isEmpty && _loading)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.all(40),
+                      child: Center(child: CircularProgressIndicator()),
+                    ),
+                  )
+                else if (listed.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.all(30),
+                      child: Center(
+                        child: Musing(
+                          searching
+                              ? 'Nobody by that name…\nyet.'
+                              : (_tab == 1
+                                    ? 'No companions yet —\nthe road is long, say hello.'
+                                    : 'No other travellers yet —\ninvite a friend to Odyssey.'),
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    sliver: SliverList.separated(
+                      itemCount: listed.length,
+                      itemBuilder: (context, i) => Reveal(
+                        key: ValueKey('${listed[i].id}-$_tab'),
+                        index: i,
+                        child: _PersonRow(person: listed[i]),
+                      ),
+                      separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    ),
+                  ),
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: MediaQuery.paddingOf(context).bottom + 32,
                   ),
                 ),
               ],
-              SliverToBoxAdapter(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 24, 20, 8),
-                  child: SectionHeader(
-                    searching
-                        ? 'Results'
-                        : (_tab == 0 ? 'All wayfarers' : 'Your friends'),
-                    trailingText: '${listed.length}',
-                  ),
-                ),
-              ),
-              if (listed.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.all(30),
-                    child: Center(
-                      child: Musing(
-                        _tab == 1 && !searching
-                            ? 'No companions yet —\nthe road is long, say hello.'
-                            : 'Nobody by that name…\nyet.',
-                      ),
-                    ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  sliver: SliverList.separated(
-                    itemCount: listed.length,
-                    itemBuilder: (context, i) => Reveal(
-                      key: ValueKey('${listed[i].id}-$_tab'),
-                      index: i,
-                      child: _PersonRow(person: listed[i]),
-                    ),
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  ),
-                ),
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: MediaQuery.paddingOf(context).bottom + 32,
-                ),
-              ),
-            ],
+            ),
           ),
         );
       },

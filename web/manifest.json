@@ -1,11 +1,11 @@
 {
-    "name": "odyssey",
-    "short_name": "odyssey",
+    "name": "Odyssey",
+    "short_name": "Odyssey",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F2F7EC",
+    "theme_color": "#C6F432",
+    "description": "A travel journal for Southeast Asia.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

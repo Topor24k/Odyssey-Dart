@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Cream: matches the sign-in page behind its scenic header. -->
-    <color name="odyssey_launch">#FFF6F1E8</color>
-    <color name="ic_launcher_background">#FF1D3C37</color>
+    <!-- The page colour, so launch flows straight into the splash's logo. -->
+    <color name="odyssey_launch">#FFF2F7EC</color>
+    <!-- The logo's lime disc, behind the adaptive icon's mark. -->
+    <color name="ic_launcher_background">#FFC6F432</color>
 </resources>

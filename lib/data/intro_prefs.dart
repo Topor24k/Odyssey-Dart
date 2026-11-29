@@ -1,31 +1,26 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Remembers, on this phone, whether the welcome tour has played and whether
-/// you asked not to see it again.
+/// Remembers, on this phone, whether to show the welcome tour when the app
+/// opens. It plays each time the app opens signed out, until "Don't show
+/// this again" is ticked.
 abstract final class IntroPrefs {
-  static const _seenKey = 'intro.seen';
   static const _hiddenKey = 'intro.hidden';
 
-  /// The tour plays after you sign up, and after later log ins until you
-  /// tick "Don't show this again".
-  static Future<bool> shouldShow({required bool afterSignUp}) async {
+  static Future<bool> shouldShowWelcome() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      if (prefs.getBool(_hiddenKey) ?? false) return false;
-      return afterSignUp || (prefs.getBool(_seenKey) ?? false);
+      return !(prefs.getBool(_hiddenKey) ?? false);
     } on Exception catch (e) {
       debugPrint('Intro preferences unavailable: $e');
-      return afterSignUp;
+      return true;
     }
   }
-
-  static Future<void> markSeen() => _setBool(_seenKey, true);
 
   static Future<void> hideForGood() => _setBool(_hiddenKey, true);
 }
 
-/// Which reminders show on Home, chosen at the end of the welcome tour and
+/// Which reminders show on Home, chosen just after signing up and
 /// changeable from your profile.
 @immutable
 class ReminderSettings {

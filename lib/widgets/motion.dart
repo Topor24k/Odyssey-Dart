@@ -42,12 +42,13 @@ class _RevealState extends State<Reveal> with SingleTickerProviderStateMixin {
   Widget build(BuildContext context) {
     // Respect the phone's "reduce motion" setting.
     if (MediaQuery.disableAnimationsOf(context)) return widget.child;
-    return AnimatedBuilder(
-      animation: _curve,
-      child: widget.child,
-      builder: (context, child) => Opacity(
-        opacity: _curve.value,
-        child: Transform.translate(
+    // FadeTransition fades in the compositor; only the small lift rebuilds.
+    return FadeTransition(
+      opacity: _curve,
+      child: AnimatedBuilder(
+        animation: _curve,
+        child: widget.child,
+        builder: (context, child) => Transform.translate(
           offset: Offset(0, (1 - _curve.value) * 18),
           child: child,
         ),

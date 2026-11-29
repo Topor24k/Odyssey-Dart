@@ -518,7 +518,7 @@ class _InkHeroCardState extends State<InkHeroCard>
     with TickerProviderStateMixin {
   late final _ambient = AnimationController(
     vsync: this,
-    duration: const Duration(seconds: 6),
+    duration: const Duration(milliseconds: 3200),
   );
   Offset _tilt = Offset.zero;
 
@@ -526,7 +526,9 @@ class _InkHeroCardState extends State<InkHeroCard>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !AppMotion.reduced(context)) _ambient.repeat();
+      // Once, as the card appears — an endless loop would keep Home
+      // repainting for as long as it's open.
+      if (mounted && !AppMotion.reduced(context)) _ambient.forward();
     });
   }
 
@@ -586,14 +588,22 @@ class _InkHeroCardState extends State<InkHeroCard>
                     child: Stack(
                       children: [
                         Positioned.fill(
-                          child: AnimatedBuilder(
-                            animation: _ambient,
-                            builder: (context, _) => CustomPaint(
+                          child: RepaintBoundary(
+                            child: CustomPaint(
                               painter: _EngravedPainter(
                                 line: AppColors.onInkCard.withValues(
                                   alpha: 0.06,
                                 ),
-                                sheen: _ambient.value,
+                              ),
+                            ),
+                          ),
+                        ),
+                        Positioned.fill(
+                          child: RepaintBoundary(
+                            child: AnimatedBuilder(
+                              animation: _ambient,
+                              builder: (context, _) => CustomPaint(
+                                painter: _SheenPainter(_ambient.value),
                               ),
                             ),
                           ),
@@ -601,25 +611,29 @@ class _InkHeroCardState extends State<InkHeroCard>
                         Positioned(
                           right: 24,
                           top: hasTab ? 20 : 24,
-                          child: AnimatedBuilder(
-                            animation: _ambient,
-                            builder: (context, _) {
-                              // A quick twinkle once every cycle.
-                              final p = _ambient.value;
-                              final twinkle = p > 0.9
-                                  ? math.sin((p - 0.9) / 0.1 * math.pi)
-                                  : 0.0;
-                              return Transform.scale(
-                                scale: 1 + twinkle * 0.5,
-                                child: Transform.rotate(
-                                  angle: twinkle * 0.6,
-                                  child: CustomPaint(
-                                    size: const Size(18, 18),
-                                    painter: _SparklePainter(AppColors.accent),
+                          child: RepaintBoundary(
+                            child: AnimatedBuilder(
+                              animation: _ambient,
+                              builder: (context, _) {
+                                // A quick twinkle once every cycle.
+                                final p = _ambient.value;
+                                final twinkle = p > 0.9
+                                    ? math.sin((p - 0.9) / 0.1 * math.pi)
+                                    : 0.0;
+                                return Transform.scale(
+                                  scale: 1 + twinkle * 0.5,
+                                  child: Transform.rotate(
+                                    angle: twinkle * 0.6,
+                                    child: CustomPaint(
+                                      size: const Size(18, 18),
+                                      painter: _SparklePainter(
+                                        AppColors.accent,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              );
-                            },
+                                );
+                              },
+                            ),
                           ),
                         ),
                         Padding(
@@ -727,10 +741,9 @@ class FolderTab extends StatelessWidget {
 }
 
 class _EngravedPainter extends CustomPainter {
-  _EngravedPainter({required this.line, required this.sheen});
+  _EngravedPainter({required this.line});
 
   final Color line;
-  final double sheen;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -743,8 +756,21 @@ class _EngravedPainter extends CustomPainter {
     for (var r = 40.0; r < size.longestSide * 1.4; r += 14) {
       canvas.drawCircle(c, r, p);
     }
-    // A soft sheen sweeps across early in each cycle.
-    if (sheen < 0.35) {
+  }
+
+  @override
+  bool shouldRepaint(_EngravedPainter old) => old.line != line;
+}
+
+/// A soft band of light that sweeps across the card once.
+class _SheenPainter extends CustomPainter {
+  _SheenPainter(this.sheen);
+
+  final double sheen;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (sheen > 0 && sheen < 0.35) {
       final x = (sheen / 0.35) * (size.width + 200) - 100;
       final rect = Rect.fromLTWH(x - 80, 0, 160, size.height);
       canvas.drawRect(
@@ -765,8 +791,7 @@ class _EngravedPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_EngravedPainter old) =>
-      old.sheen != sheen || old.line != line;
+  bool shouldRepaint(_SheenPainter old) => old.sheen != sheen;
 }
 
 class _SparklePainter extends CustomPainter {
@@ -1875,13 +1900,9 @@ class CollapsingTitle extends StatelessWidget {
             1.0,
           );
           return ClipRect(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(
-                sigmaX: 16 * (1 - t),
-                sigmaY: 16 * (1 - t),
-              ),
+            child: RepaintBoundary(
               child: Container(
-                color: AppColors.background.withValues(alpha: 0.86 + 0.14 * t),
+                color: AppColors.background.withValues(alpha: 0.97 + 0.03 * t),
                 padding: EdgeInsets.only(
                   left: showBack && t < 0.5 ? 72 : AppSpace.screen,
                   right: AppSpace.screen,

@@ -10,49 +10,35 @@ final seaRegion = LatLngBounds(
   const LatLng(24.5, 125.0),
 );
 
-/// OpenStreetMap tiles tinted to the Lime & Ink palette: a quiet mint-grey
-/// map in light mode, a dark one in dark mode, so lime pins stand out. For
-/// a public release, use a tile provider with an API key — OSM's servers
-/// are not meant for app traffic.
+/// Quiet, already-styled map tiles (CARTO's Positron by day, Dark Matter
+/// by night, both drawn from OpenStreetMap) so lime pins stand out. They
+/// need no colour filter, which keeps panning and zooming smooth; sharp
+/// tiles load on high-density screens. For heavy public use, CARTO asks
+/// for an account.
 class PosterTiles extends StatelessWidget {
   const PosterTiles({super.key});
 
-  // Luminance, stretched so water reads darker than land.
-  static const _light = ColorFilter.matrix([
-    0.319, 1.073, 0.108, 0, -140, //
-    0.319, 1.073, 0.108, 0, -135,
-    0.319, 1.073, 0.108, 0, -146,
-    0, 0, 0, 1, 0,
-  ]);
-
-  // Luminance inverted: land goes near-black, labels go light.
-  static const _dark = ColorFilter.matrix([
-    -0.19, -0.639, -0.065, 0, 244, //
-    -0.19, -0.639, -0.065, 0, 248,
-    -0.19, -0.639, -0.065, 0, 238,
-    0, 0, 0, 1, 0,
-  ]);
-
   @override
   Widget build(BuildContext context) {
-    return ColorFiltered(
-      colorFilter: AppColors.isDark ? _dark : _light,
-      child: TileLayer(
-        urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-        userAgentPackageName: 'com.example.odyssey',
-        // Maps can be built while hidden in a tab; faded-in tiles that load
-        // then never finish fading, so show them as soon as they arrive.
-        tileDisplay: const TileDisplay.instantaneous(),
-      ),
+    return TileLayer(
+      urlTemplate: AppColors.isDark
+          ? 'https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png'
+          : 'https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+      retinaMode: RetinaMode.isHighDensity(context),
+      userAgentPackageName: 'com.odyssey.journal',
+      maxNativeZoom: 19,
+      // Maps can be built while hidden in a tab; faded-in tiles that load
+      // then never finish fading, so show them as soon as they arrive.
+      tileDisplay: const TileDisplay.instantaneous(),
     );
   }
 }
 
-/// The map's background before tiles load.
+/// The map's background before tiles load: close to the tiles' land.
 Color get mapWater =>
-    AppColors.isDark ? const Color(0xFF15170F) : const Color(0xFFA1A69B);
+    AppColors.isDark ? const Color(0xFF1B1C1A) : const Color(0xFFEDEFEA);
 
-/// The tile attribution OSM asks for.
+/// The attribution OpenStreetMap and CARTO ask for.
 class MapCredit extends StatelessWidget {
   const MapCredit({super.key});
 
@@ -65,7 +51,7 @@ class MapCredit extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
       ),
       child: Text(
-        '© OpenStreetMap contributors',
+        '© OpenStreetMap contributors © CARTO',
         style: OdysseyType.sans(11, color: AppColors.body),
       ),
     );

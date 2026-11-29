@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,9 +7,10 @@ import 'package:odyssey/auth/validators.dart';
 import 'package:odyssey/data/app_store.dart';
 import 'package:odyssey/data/intro_prefs.dart';
 import 'package:odyssey/data/models.dart';
-import 'package:odyssey/data/sample.dart';
+import 'package:odyssey/data/remote.dart';
 import 'package:odyssey/theme/odyssey_theme.dart';
 import 'package:odyssey/widgets/kit.dart';
+import 'package:odyssey/widgets/logo.dart';
 import 'package:odyssey/widgets/photo.dart';
 import 'package:odyssey/widgets/rich_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -16,6 +18,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   SharedPreferences.setMockInitialValues({});
+  // Tests never reach Supabase.
+  AppStore.instance.remote = OfflineRemote();
 
   group('Email', () {
     test('accepts well-formed addresses', () {
@@ -56,50 +60,10 @@ void main() {
     });
   });
 
-  group('Sample data', () {
-    final store = AppStore.instance;
-
-    test('every reference resolves', () {
-      for (final s in Sample.stories) {
-        s.writerIds.forEach(store.person);
-      }
-      for (final p in Sample.plans) {
-        store.person(p.authorId);
-        p.companionIds.forEach(store.person);
-        expect(p.days, isNotEmpty, reason: p.id);
-      }
-      for (final item in Sample.schedule) {
-        item.peopleIds.forEach(store.person);
-      }
-      for (final e in Sample.comments.entries) {
-        expect(store.post(e.key), isNotNull, reason: e.key);
-        for (final c in e.value) {
-          store.person(c.authorId);
-        }
-      }
-    });
-
-    test('ids are unique', () {
-      Iterable<String> ids(Iterable<String> all) => all;
-      final all = [
-        ...ids(Sample.stories.map((s) => s.id)),
-        ...ids(Sample.plans.map((p) => p.id)),
-        ...ids(Sample.schedule.map((s) => s.id)),
-        for (final p in Sample.plans) ...p.days.map((d) => d.id),
-        for (final p in Sample.plans) ...p.stops.map((s) => s.id),
-      ];
-      expect(all.toSet().length, all.length);
-    });
-
-    test('every photo has a file and a credit', () {
-      final used = <Photo>{
-        ...Photos.covers,
-        for (final p in Sample.people) p.cover,
-        for (final s in Sample.stories) ...s.photos,
-        for (final p in Sample.plans) ...[p.cover, ...p.photos],
-      };
+  group('Photos', () {
+    test('every bundled cover has a file and a credit', () {
       final credits = File('assets/photos/CREDITS.md').readAsStringSync();
-      for (final photo in used) {
+      for (final photo in Photos.covers) {
         expect(
           File('assets/photos/${photo.name}.jpg').existsSync(),
           isTrue,
@@ -108,30 +72,124 @@ void main() {
         expect(credits, contains('`${photo.name}.jpg`'));
       }
     });
+
+    test('saved references come back as the same photo', () {
+      expect(Photo.fromRef(Photos.lanHa.ref), Photos.lanHa);
+      const url = 'https://example.com/a.jpg';
+      expect(Photo.fromRef(url), const Photo.network(url));
+      expect(Photo.fromRef(null, fallback: Photos.trangAn), Photos.trangAn);
+      expect(
+        () => Photo.picked(Uint8List.fromList([1, 2, 3])).ref,
+        throwsStateError,
+      );
+    });
+  });
+
+  group('People', () {
+    test('handles, initials and tints are steady', () {
+      expect(Person.handleFor('Mai Thảo Nguyễn'), '@maithonguyn');
+      expect(Person.unknown('x').initials, 'T');
+      expect(Person.tintFor('abc'), Person.tintFor('abc'));
+      final p = Person.unknown('x').copyWith(name: 'Kay Een');
+      expect(p.initials, 'KE');
+      expect(p.handle, '@kayeen');
+    });
+  });
+
+  group('Saving', () {
+    final store = AppStore.instance;
+    late RecordingRemote remote;
+
+    setUp(() async {
+      remote = RecordingRemote();
+      store.remote = remote;
+      await store.load();
+    });
+
+    test('quick changes are saved once, as the latest version', () async {
+      final p = store.createPlan(
+        title: 'Batch',
+        start: DateTime.now().add(const Duration(days: 9)),
+        dayCount: 3,
+        cover: Photos.lanHa,
+      );
+      store.addDay(p.id);
+      store.addDay(p.id);
+      await store.flush();
+      final writes = remote.plans.where((x) => x.id == p.id).toList();
+      expect(writes, hasLength(1));
+      expect(writes.single.days, hasLength(5));
+    });
+
+    test('photos from the phone upload before the story, only once', () async {
+      final bytes = Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0]);
+      store.saveStory(
+        draft(store, 's-up').copyWith(cover: Photo.picked(bytes)),
+      );
+      await store.flush();
+      expect(remote.uploads, 1);
+      expect(remote.stories.last.cover.url, isNotNull);
+      expect(store.story('s-up')!.cover.url, isNotNull);
+
+      store.saveStory(store.story('s-up')!.copyWith(title: 'Again'));
+      await store.flush();
+      expect(remote.uploads, 1);
+      expect(remote.stories.last.title, 'Again');
+    });
+
+    test('a delete reaches the server, and undo saves it again', () async {
+      store.saveStory(draft(store, 's-gone'));
+      await store.flush();
+      store.deleteStory('s-gone');
+      await store.flush();
+      expect(remote.deleted, contains('s-gone'));
+      final p = store.createPlan(
+        title: 'Undo',
+        start: DateTime.now(),
+        dayCount: 1,
+        cover: Photos.lanHa,
+      );
+      final removed = store.deletePlan(p.id)!;
+      store.restorePlan(removed);
+      await store.flush();
+      expect(remote.deleted, isNot(contains(p.id)));
+      expect(remote.plans.last.id, p.id);
+    });
+
+    test('a failed save says so, and keeps the change here', () async {
+      store.remote = FailingRemote();
+      final p = store.createPlan(
+        title: 'Offline',
+        start: DateTime.now(),
+        dayCount: 1,
+        cover: Photos.lanHa,
+      );
+      await store.flush();
+      expect(store.problem.value, isNotNull);
+      expect(store.plan(p.id), isNotNull);
+      store.problem.value = null;
+    });
+
+    test('signing out forgets everything', () async {
+      store.saveStory(draft(store, 's-mine'));
+      store.reset();
+      expect(store.story('s-mine'), isNull);
+      expect(store.loaded, isFalse);
+      await store.load();
+      expect(store.loaded, isTrue);
+    });
   });
 
   group('Stories', () {
     final store = AppStore.instance;
 
-    Story draft(String id) => Story(
-      id: id,
-      authorId: 'me',
-      title: 'Test story',
-      subtitle: 'A line',
-      cover: Photos.lanHa,
-      blocks: const [
-        TextBlock('Hello **road**.'),
-        ImageBlock(Photos.trangAn, caption: 'Boats'),
-        TextBlock('More *words*.'),
-      ],
-      place: 'Cát Bà',
-      point: store.home,
-      createdAt: DateTime.now(),
-      published: false,
-    );
+    setUp(() async {
+      store.remote = RecordingRemote();
+      await store.load();
+    });
 
     test('a draft stays off the feed until it is published', () {
-      store.saveStory(draft('s-test'));
+      store.saveStory(draft(store, 's-test'));
       expect(store.myStories.map((s) => s.id), contains('s-test'));
       expect(store.feed.map((p) => p.id), isNot(contains('s-test')));
 
@@ -145,13 +203,13 @@ void main() {
     });
 
     test('photos sit where they were placed, after the cover', () {
-      final s = draft('s-photos');
+      final s = draft(store, 's-photos');
       expect(s.photos, [Photos.lanHa, Photos.trangAn]);
       expect(s.plainText, 'Hello road.\n\nMore words.');
     });
 
     test('a deleted story can be put back', () {
-      store.saveStory(draft('s-delete'));
+      store.saveStory(draft(store, 's-delete'));
       final removed = store.deleteStory('s-delete');
       expect(store.story('s-delete'), isNull);
       store.saveStory(removed!);
@@ -159,7 +217,21 @@ void main() {
     });
 
     test('a collaborator sees the story among their own', () {
-      expect(store.myStories.map((s) => s.id), contains('s-hoian'));
+      store.saveStory(
+        Story(
+          id: 's-cowritten',
+          authorId: 'p-hana',
+          collaboratorIds: const ['me'],
+          title: 'Together',
+          subtitle: '',
+          cover: Photos.hoiAnLanterns,
+          blocks: const [],
+          place: 'Hội An',
+          point: store.home,
+          createdAt: DateTime.now(),
+        ),
+      );
+      expect(store.myStories.map((s) => s.id), contains('s-cowritten'));
     });
   });
 
@@ -189,6 +261,11 @@ void main() {
 
   group('Plans', () {
     final store = AppStore.instance;
+
+    setUp(() async {
+      store.remote = RecordingRemote();
+      await store.load();
+    });
 
     TripPlan fresh() => store.createPlan(
       title: 'Test trip',
@@ -232,126 +309,251 @@ void main() {
     });
 
     test('days are written up from their date, posted after the last', () {
-      final hanoi = store.plan('tp-hanoi')!; // Day 2 is today.
       final now = DateTime.now();
-      expect(hanoi.canDocument(0, now), isTrue);
-      expect(hanoi.canDocument(1, now), isTrue);
-      expect(hanoi.canPost(now), isTrue);
-      final hagiang = store.plan('tp-hagiang')!; // Starts in two days.
-      expect(hagiang.canDocument(0, now), isFalse);
-      expect(hagiang.canPost(now), isFalse);
-      expect(hagiang.stage(now), PlanStage.upcoming);
+      final away = trip(store, 'tp-away', startOffset: -1); // Day 2 today.
+      expect(away.canDocument(0, now), isTrue);
+      expect(away.canDocument(1, now), isTrue);
+      expect(away.canPost(now), isTrue);
+      final soon = trip(store, 'tp-soon', startOffset: 2);
+      expect(soon.canDocument(0, now), isFalse);
+      expect(soon.canPost(now), isFalse);
+      expect(soon.stage(now), PlanStage.upcoming);
     });
 
     test('a posted plan is on the feed and can no longer change', () {
-      final p = store.plan('tp-ninhbinh')!;
+      final p = trip(store, 'tp-back', startOffset: -4);
       store.documentDay(p.id, 1, note: 'Bikes in Tam Cốc.', photos: const []);
       store.postPlan(p.id);
       final posted = store.plan(p.id)!;
       expect(posted.posted, isTrue);
       expect(store.feed.first.id, p.id);
       store.editPlan(p.id, title: 'Changed');
-      expect(store.plan(p.id)!.title, 'Ninh Bình Weekend');
+      expect(store.plan(p.id)!.title, 'tp-back');
     });
 
     test('copying a plan takes the route, not the photos or notes', () {
-      final copy = store.copyPlan('tp-maehongson');
-      final source = store.plan('tp-maehongson')!;
+      final source = trip(
+        store,
+        'tp-theirs',
+        startOffset: -20,
+        author: 'p-niran',
+        posted: true,
+      );
+      final copy = store.copyPlan(source.id);
       expect(copy.authorId, 'me');
+      expect(copy.copiedFrom, source.id);
       expect(copy.posted, isFalse);
       expect(copy.stops.length, source.stops.length);
       expect(copy.photos, isEmpty);
       expect(copy.days.every((d) => d.note.isEmpty), isTrue);
       expect(copy.start.isAfter(DateTime.now()), isTrue);
     });
+
+    test('plan days show on their dates', () {
+      final p = trip(store, 'tp-dates', startOffset: 3);
+      final days = store.planDaysOn(p.dateOf(1));
+      expect(days.any((d) => d.$1.id == p.id && d.$2 == 1), isTrue);
+    });
   });
 
   group('Schedule', () {
     final store = AppStore.instance;
 
+    setUp(() async {
+      store.remote = RecordingRemote();
+      await store.load();
+      final today = store.today;
+      store
+        ..addScheduleItem(
+          ScheduleItem(
+            id: 'sc-past',
+            title: 'Duong Lam village',
+            place: 'Sơn Tây',
+            start: today.subtract(const Duration(days: 3)),
+          ),
+        )
+        ..addScheduleItem(
+          ScheduleItem(
+            id: 'sc-cooking',
+            title: 'Cooking class',
+            place: 'Hội An',
+            start: today.subtract(const Duration(days: 9)),
+            peopleIds: const ['p-hana'],
+          ),
+        )
+        ..addScheduleItem(
+          ScheduleItem(
+            id: 'sc-soon',
+            title: 'West Lake ride',
+            place: 'Hà Nội',
+            start: today.add(const Duration(hours: 20)),
+          ),
+        );
+    });
+
     test('upcoming starts today; the past is in the archive', () {
       final today = store.today;
-      expect(store.upcoming.every((s) => !s.start.isBefore(today)), isTrue);
+      expect(store.upcoming.map((s) => s.id), ['sc-soon']);
       expect(store.archive().every((s) => s.start.isBefore(today)), isTrue);
-      expect(store.archive().map((s) => s.id), contains('sc-duonglam'));
+      expect(store.archive().map((s) => s.id), ['sc-past', 'sc-cooking']);
     });
 
     test('the archive can be searched by place or friend', () {
-      expect(store.archive('sơn tây').map((s) => s.id), ['sc-duonglam']);
-      expect(store.archive('hana').map((s) => s.id), contains('sc-cooking'));
+      expect(store.archive('sơn tây').map((s) => s.id), ['sc-past']);
+      expect(store.archive('hana').map((s) => s.id), ['sc-cooking']);
       expect(store.archive('nowhere at all'), isEmpty);
     });
 
     test('something that did not happen can be moved, or done again', () {
       final when = store.today.add(const Duration(days: 2, hours: 9));
-      store.moveScheduleItem('sc-westlake', when);
-      expect(store.upcoming.map((s) => s.id), contains('sc-westlake'));
+      store.moveScheduleItem('sc-past', when);
+      expect(store.upcoming.map((s) => s.id), contains('sc-past'));
 
       final again = store.repeatScheduleItem('sc-cooking', when);
       expect(store.scheduleItem('sc-cooking'), isNotNull);
       expect(store.scheduleItem(again.id)!.start, when);
     });
-
-    test('plan days show on their dates', () {
-      final hagiang = store.plan('tp-hagiang')!;
-      final days = store.planDaysOn(hagiang.dateOf(1));
-      expect(days.any((d) => d.$1.id == hagiang.id && d.$2 == 1), isTrue);
-    });
   });
 
   group('Reactions, comments and saves', () {
     final store = AppStore.instance;
+    late RecordingRemote remote;
 
-    test('one reaction each, and it can be changed or taken back', () {
-      final before = store.totalReactions('s-rinjani');
-      store.react('s-rinjani', Reaction.inspired);
-      expect(store.totalReactions('s-rinjani'), before + 1);
-      store.react('s-rinjani', Reaction.wow);
-      expect(store.totalReactions('s-rinjani'), before + 1);
-      store.react('s-rinjani', null);
-      expect(store.totalReactions('s-rinjani'), before);
+    setUp(() async {
+      remote = RecordingRemote();
+      store.remote = remote;
+      await store.load();
     });
 
-    test('comments and saves', () {
-      store.addComment('s-pakbeng', 'Beautiful.');
-      expect(store.comments('s-pakbeng').last.text, 'Beautiful.');
-      store.toggleSave('s-pakbeng');
-      expect(store.isSaved('s-pakbeng'), isTrue);
+    test('one reaction each, and it can be changed or taken back', () async {
+      store.react('post-1', Reaction.inspired);
+      expect(store.totalReactions('post-1'), 2); // Hana's, and yours.
+      store.react('post-1', Reaction.wow);
+      expect(store.totalReactions('post-1'), 2);
+      expect(store.reactionCounts('post-1')[Reaction.wow], 1);
+      store.react('post-1', null);
+      expect(store.totalReactions('post-1'), 1);
+      await store.flush();
+      expect(remote.reactions.last, ('post-1', null));
+    });
+
+    test('comments and saves', () async {
+      store.addComment('post-1', 'Beautiful.');
+      expect(store.comments('post-1').last.text, 'Beautiful.');
+      store.toggleSave('post-1');
+      expect(store.isSaved('post-1'), isTrue);
+      await store.flush();
+      expect(remote.comments.last.text, 'Beautiful.');
+      expect(remote.saves.last, ('post-1', true));
     });
 
     test('replies join the thread, even when answering a reply', () {
-      final threads = store.threads('s-mapileng').length;
-      final reply = store.addComment('s-mapileng', 'Me too!', replyTo: 'c1');
+      final threads = store.threads('post-1').length;
+      final reply = store.addComment('post-1', 'Me too!', replyTo: 'c1');
       expect(reply.parentId, 'c1');
       // Answering a reply stays in the same thread, one level deep.
       final nested = store.addComment(
-        's-mapileng',
+        'post-1',
         '@Mai good luck',
-        replyTo: 'c1r1',
+        replyTo: reply.id,
       );
       expect(nested.parentId, 'c1');
-      expect(store.threads('s-mapileng').length, threads);
+      expect(store.threads('post-1').length, threads);
       expect(
-        store.replies('s-mapileng', 'c1').map((c) => c.id),
-        containsAll(['c1r1', reply.id, nested.id]),
+        store.replies('post-1', 'c1').map((c) => c.id),
+        containsAll([reply.id, nested.id]),
       );
     });
 
     test('comments take one reaction each, which can be changed', () {
-      final before = store.totalCommentReactions('c2');
-      store.reactToComment('c2', Reaction.love);
-      expect(store.commentReactionOf('c2'), Reaction.love);
-      expect(store.totalCommentReactions('c2'), before + 1);
-      store.reactToComment('c2', Reaction.wow);
-      expect(store.totalCommentReactions('c2'), before + 1);
-      expect(store.commentReactionCounts('c2')[Reaction.wow], 1);
-      store.reactToComment('c2', null);
-      expect(store.totalCommentReactions('c2'), before);
+      final before = store.totalCommentReactions('c1');
+      store.reactToComment('c1', Reaction.love);
+      expect(store.commentReactionOf('c1'), Reaction.love);
+      expect(store.totalCommentReactions('c1'), before + 1);
+      store.reactToComment('c1', Reaction.wow);
+      expect(store.totalCommentReactions('c1'), before + 1);
+      expect(store.commentReactionCounts('c1')[Reaction.wow], 1);
+      store.reactToComment('c1', null);
+      expect(store.totalCommentReactions('c1'), before);
+    });
+  });
+
+  group('Friends', () {
+    final store = AppStore.instance;
+    late RecordingRemote remote;
+
+    setUp(() async {
+      remote = RecordingRemote();
+      store.remote = remote;
+      await store.load();
+    });
+
+    test('asking, accepting and ending friendships', () async {
+      expect(store.statusOf('p-niran'), FriendStatus.incoming);
+      expect(store.friendRequests.map((p) => p.id), ['p-niran']);
+      store.addFriend('p-niran'); // Accepts their request.
+      expect(store.isFriend('p-niran'), isTrue);
+
+      store.addFriend('p-mai');
+      expect(store.statusOf('p-mai'), FriendStatus.requested);
+      store.removeFriend('p-hana');
+      expect(store.isFriend('p-hana'), isFalse);
+      await store.flush();
+      expect(remote.friendCalls, [
+        'accept p-niran',
+        'request p-mai',
+        'remove p-hana',
+      ]);
+    });
+  });
+
+  group('Profile', () {
+    final store = AppStore.instance;
+    late RecordingRemote remote;
+
+    setUp(() async {
+      remote = RecordingRemote();
+      store.remote = remote;
+      await store.load();
+    });
+
+    test('edits upload a new photo, then save', () async {
+      final bytes = Uint8List.fromList([0x89, 0x50, 0x4E, 0x47]);
+      await store.updateProfile(
+        name: 'Kay Een',
+        location: 'Cebu, Philippines',
+        avatar: Photo.picked(bytes),
+      );
+      expect(remote.uploads, 1);
+      expect(store.me.name, 'Kay Een');
+      expect(store.me.base, 'Cebu, Philippines');
+      expect(store.me.avatar!.url, isNotNull);
+      expect(remote.profiles.last.avatar!.url, store.me.avatar!.url);
+
+      await store.updateProfile(removeAvatar: true);
+      expect(store.me.avatar, isNull);
+    });
+
+    test('a profile that fails to save keeps the old one', () async {
+      store.remote = FailingRemote();
+      final before = store.me.name;
+      await expectLater(
+        store.updateProfile(name: 'Never saved'),
+        throwsA(isA<Exception>()),
+      );
+      expect(store.me.name, before);
     });
   });
 
   group('Reminders', () {
     final store = AppStore.instance;
+
+    setUp(() async {
+      store.remote = RecordingRemote();
+      await store.load();
+      trip(store, 'tp-now', startOffset: -1);
+      store.saveStory(draft(store, 's-draft'));
+    });
 
     test('nudges follow the reminder settings', () {
       store.setReminders(const ReminderSettings());
@@ -421,25 +623,49 @@ void main() {
     });
   });
 
-  group('Intro tour', () {
-    test('plays after sign up, not on a first log in', () async {
+  group('Welcome tour', () {
+    test('shows when the app opens, before log in', () async {
       SharedPreferences.setMockInitialValues({});
-      expect(await IntroPrefs.shouldShow(afterSignUp: true), isTrue);
-      expect(await IntroPrefs.shouldShow(afterSignUp: false), isFalse);
-    });
-
-    test('comes back on later log ins once seen', () async {
-      SharedPreferences.setMockInitialValues({});
-      await IntroPrefs.markSeen();
-      expect(await IntroPrefs.shouldShow(afterSignUp: false), isTrue);
+      expect(await IntroPrefs.shouldShowWelcome(), isTrue);
     });
 
     test("stays away after Don't show this again", () async {
       SharedPreferences.setMockInitialValues({});
-      await IntroPrefs.markSeen();
       await IntroPrefs.hideForGood();
-      expect(await IntroPrefs.shouldShow(afterSignUp: false), isFalse);
-      expect(await IntroPrefs.shouldShow(afterSignUp: true), isFalse);
+      expect(await IntroPrefs.shouldShowWelcome(), isFalse);
+    });
+  });
+
+  group('Logo', () {
+    test('home sits on the loop, inside the disc', () {
+      final home = MarkGeometry.home;
+      final fromCentre = (home - const Offset(50, 50)).distance;
+      expect(fromCentre, closeTo(MarkGeometry.ringRadius, 0.001));
+      expect(
+        fromCentre + MarkGeometry.homeRadius + MarkGeometry.homeGap,
+        lessThan(50),
+      );
+      // Up and to the right.
+      expect(home.dx, greaterThan(50));
+      expect(home.dy, lessThan(50));
+    });
+
+    testWidgets('the mark draws at every point of its animation', (
+      tester,
+    ) async {
+      final controller = AnimationController(
+        vsync: const TestVSync(),
+        duration: const Duration(seconds: 1),
+      );
+      await tester.pumpWidget(
+        Center(child: LogoMark(size: 120, animation: controller)),
+      );
+      for (final v in [0.0, 0.1, 0.3, 0.5, 0.7, 0.8, 0.95, 1.0]) {
+        controller.value = v;
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+      }
+      controller.dispose();
     });
   });
 
@@ -454,4 +680,154 @@ void main() {
       expect(dayLabel(DateTime(2026, 11, 20)), 'Fri, 20 Nov');
     });
   });
+}
+
+// Test doubles and fixtures ─────────────────────────────────────────────
+
+Person _person(String id, String name) => Person(
+  id: id,
+  name: name,
+  handle: Person.handleFor(name),
+  base: '',
+  bio: '',
+  tint: Person.tintFor(id),
+  style: 'Wayfarer',
+);
+
+/// Saves nothing, but remembers what it was asked to save. Loads a small
+/// circle: Hana (a friend), Niran (asking to be one), Mai (no one yet), and
+/// one post with a reaction and a comment.
+class RecordingRemote extends OfflineRemote {
+  int uploads = 0;
+  final stories = <Story>[];
+  final plans = <TripPlan>[];
+  final deleted = <String>[];
+  final reactions = <(String, Reaction?)>[];
+  final comments = <Comment>[];
+  final saves = <(String, bool)>[];
+  final friendCalls = <String>[];
+  final profiles = <Person>[];
+
+  @override
+  Future<Snapshot> load() async => Snapshot(
+    me: _person('me', 'Wayfarer'),
+    people: {
+      'p-hana': _person('p-hana', 'Hana Ito'),
+      'p-niran': _person('p-niran', 'Niran Wongsakul'),
+      'p-mai': _person('p-mai', 'Mai Thao'),
+    },
+    friends: const {
+      'p-hana': FriendStatus.friends,
+      'p-niran': FriendStatus.incoming,
+    },
+    reactions: const {
+      'post-1': {'p-hana': Reaction.love},
+    },
+    comments: {
+      'post-1': [
+        Comment(
+          id: 'c1',
+          authorId: 'p-hana',
+          text: 'Lovely.',
+          at: DateTime(2026, 1, 1),
+        ),
+      ],
+    },
+  );
+
+  @override
+  Future<String> upload(Uint8List bytes) async {
+    uploads++;
+    return 'https://example.invalid/$uploads.jpg';
+  }
+
+  @override
+  Future<void> saveProfile(Person me) async => profiles.add(me);
+  @override
+  Future<void> saveStory(Story story) async => stories.add(story);
+  @override
+  Future<void> deleteStory(String id) async => deleted.add(id);
+  @override
+  Future<void> savePlan(TripPlan plan) async => plans.add(plan);
+  @override
+  Future<void> deletePlan(String id) async => deleted.add(id);
+  @override
+  Future<void> setReaction(String postId, Reaction? reaction) async =>
+      reactions.add((postId, reaction));
+  @override
+  Future<void> addComment(String postId, Comment comment) async =>
+      comments.add(comment);
+  @override
+  Future<void> setSaved(String postId, bool saved) async =>
+      saves.add((postId, saved));
+  @override
+  Future<void> requestFriend(String personId) async =>
+      friendCalls.add('request $personId');
+  @override
+  Future<void> acceptFriend(String personId) async =>
+      friendCalls.add('accept $personId');
+  @override
+  Future<void> removeFriend(String personId) async =>
+      friendCalls.add('remove $personId');
+}
+
+/// Like being offline: every save fails.
+class FailingRemote extends RecordingRemote {
+  @override
+  Future<void> savePlan(TripPlan plan) => throw Exception('offline');
+  @override
+  Future<void> saveProfile(Person me) => throw Exception('offline');
+}
+
+Story draft(AppStore store, String id) => Story(
+  id: id,
+  authorId: 'me',
+  title: 'Test story',
+  subtitle: 'A line',
+  cover: Photos.lanHa,
+  blocks: const [
+    TextBlock('Hello **road**.'),
+    ImageBlock(Photos.trangAn, caption: 'Boats'),
+    TextBlock('More *words*.'),
+  ],
+  place: 'Cát Bà',
+  point: store.home,
+  createdAt: DateTime.now(),
+  published: false,
+);
+
+/// A two-day trip starting [startOffset] days from today, one stop a day.
+TripPlan trip(
+  AppStore store,
+  String id, {
+  required int startOffset,
+  String author = 'me',
+  bool posted = false,
+}) {
+  final p = TripPlan(
+    id: id,
+    authorId: author,
+    title: id,
+    summary: '',
+    cover: Photos.lanHa,
+    start: store.today.add(Duration(days: startOffset)),
+    days: [
+      for (var i = 0; i < 2; i++)
+        PlanDay(
+          id: '$id-d$i',
+          stops: [
+            Stop(
+              id: '$id-s$i',
+              name: 'Stop $i',
+              minutes: 600,
+              point: store.home,
+            ),
+          ],
+        ),
+    ],
+    posted: posted,
+    postedAt: posted ? DateTime.now() : null,
+  );
+  store.restorePlan(p);
+  return p;
 }

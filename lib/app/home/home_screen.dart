@@ -12,7 +12,6 @@ import '../app_shell.dart';
 import '../community/reminder_settings.dart';
 import '../plans/plan_sheets.dart';
 import '../routes.dart';
-import '../shared/interactions.dart';
 import '../stories/story_editor.dart';
 import 'post_cards.dart';
 
@@ -28,16 +27,6 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   final _store = AppStore.instance;
   int _feed = 0;
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    // A short first load, shown as a skeleton of the real layout.
-    Future<void>.delayed(const Duration(milliseconds: 650), () {
-      if (mounted) setState(() => _loading = false);
-    });
-  }
 
   List<Shareable> _posts() {
     final all = _store.feed;
@@ -55,10 +44,7 @@ class _HomeScreenState extends State<HomeScreen> {
     };
   }
 
-  Future<void> _refresh() async {
-    await Future<void>.delayed(const Duration(milliseconds: 700));
-    if (mounted) toast(context, 'You\'re up to date.');
-  }
+  Future<void> _refresh() => _store.load();
 
   @override
   Widget build(BuildContext context) {
@@ -67,6 +53,9 @@ class _HomeScreenState extends State<HomeScreen> {
       listenable: _store,
       builder: (context, _) {
         final posts = _posts();
+        // The first load shows the layout's skeleton; refreshes keep what's
+        // on screen while the pull spinner turns.
+        final loading = _store.loading && !_store.loaded;
         return RefreshIndicator(
           onRefresh: _refresh,
           color: AppColors.onAccent,
@@ -88,7 +77,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
-              if (_loading)
+              if (loading)
                 const SliverToBoxAdapter(child: _Skeleton())
               else ...[
                 SliverPadding(
@@ -143,10 +132,29 @@ class _HomeScreenState extends State<HomeScreen> {
                             ),
                           ),
                           const SizedBox(height: AppSpace.s),
-                          AvatarRow(
-                            people: _store.friends,
-                            onTap: (p) => openProfile(context, p),
-                          ),
+                          if (_store.friends.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppSpace.screen,
+                              ),
+                              child: ListRow(
+                                icon: Icons.person_add_alt_1_outlined,
+                                title: _store.friendRequests.isEmpty
+                                    ? 'Find travellers to follow'
+                                    : '${_store.friendRequests.length} friend '
+                                          '${_store.friendRequests.length == 1 ? 'request' : 'requests'}',
+                                subtitle: _store.friendRequests.isEmpty
+                                    ? 'Their stories and plans show up here.'
+                                    : 'Tap to see who wants to connect.',
+                                highlight: _store.friendRequests.isNotEmpty,
+                                onTap: () => openCommunity(context),
+                              ),
+                            )
+                          else
+                            AvatarRow(
+                              people: _store.friends,
+                              onTap: (p) => openProfile(context, p),
+                            ),
                         ],
                       ),
                     ),
@@ -200,12 +208,20 @@ class _HomeScreenState extends State<HomeScreen> {
                             title: 'Nothing saved yet',
                             body: 'Tap the bookmark on any story or plan to keep it here.',
                           )
-                        : EmptyState(
+                        : _feed == 1
+                        ? EmptyState(
                             art: LineArt.search,
                             title: 'Nothing from friends yet',
                             body: 'Add a few travellers and their posts will show up here.',
                             actionLabel: 'Find friends',
                             onAction: () => openCommunity(context),
+                          )
+                        : EmptyState(
+                            art: LineArt.book,
+                            title: 'The feed is quiet',
+                            body: 'Write the first story, or find travellers to follow.',
+                            actionLabel: 'Write a story',
+                            onAction: () => startStory(context),
                           ),
                   )
                 else if (wide)

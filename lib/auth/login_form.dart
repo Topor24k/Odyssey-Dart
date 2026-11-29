@@ -1,26 +1,28 @@
 import 'package:flutter/material.dart';
 
+import '../data/backend.dart';
 import '../theme/odyssey_theme.dart';
 import 'auth_widgets.dart';
 import 'validators.dart';
 
-/// Log in with email and password, or with Gmail.
-///
-/// For now Log In opens the app straight away, details or not — there is no
-/// account backend yet. An empty email signs in as "Wayfarer".
+/// Log in with email and password (Supabase Auth). Gmail isn't set up in
+/// the Supabase project yet, so it says so.
 class LoginForm extends StatefulWidget {
   const LoginForm({
     super.key,
     required this.onSignUp,
     required this.onSignedIn,
     this.entranceDelay = Duration.zero,
+    this.initialEmail = '',
   });
 
   final VoidCallback onSignUp;
 
-  /// Called with the wayfarer's display name.
-  final ValueChanged<String> onSignedIn;
+  /// Called with the wayfarer's display name, once signed in. The button
+  /// keeps spinning until it's done.
+  final Future<void> Function(String name) onSignedIn;
   final Duration entranceDelay;
+  final String initialEmail;
 
   @override
   State<LoginForm> createState() => _LoginFormState();
@@ -29,8 +31,11 @@ class LoginForm extends StatefulWidget {
 class _LoginFormState extends State<LoginForm>
     with SingleTickerProviderStateMixin {
   final _form = GlobalKey<FormState>();
-  final _email = TextEditingController();
+  late final _email = TextEditingController(text: widget.initialEmail);
   final _password = TextEditingController();
+
+  /// What went wrong with the last try, shown above the button.
+  String? _error;
   late final AnimationController _entrance = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1000),
@@ -55,19 +60,32 @@ class _LoginFormState extends State<LoginForm>
   }
 
   Future<void> _submit() async {
+    if (_busy) return;
     FocusScope.of(context).unfocus();
-    setState(() => _busy = true);
-    await Future<void>.delayed(const Duration(milliseconds: 500));
-    if (!mounted) return;
-    setState(() => _busy = false);
-    widget.onSignedIn(nameFromEmail(_email.text));
+    if (!_form.currentState!.validate()) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await AuthService.signIn(email: _email.text, password: _password.text);
+      await AuthPrefs.setRemember(_remember);
+      final name = AuthService.user?.userMetadata?['name'] as String?;
+      await widget.onSignedIn(name ?? nameFromEmail(_email.text));
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = AuthService.explain(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   void _gmail() {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        const SnackBar(content: Text('Gmail login isn\'t connected yet.')),
+        const SnackBar(
+          content: Text('Google sign-in isn\'t set up yet. Use your email.'),
+        ),
       );
   }
 
@@ -95,6 +113,7 @@ class _LoginFormState extends State<LoginForm>
                 controller: _email,
                 keyboardType: TextInputType.emailAddress,
                 autofillHints: const [AutofillHints.email],
+                validator: validateEmail,
               ),
             ),
             const SizedBox(height: 8),
@@ -105,6 +124,8 @@ class _LoginFormState extends State<LoginForm>
                 obscure: true,
                 textInputAction: TextInputAction.done,
                 autofillHints: const [AutofillHints.password],
+                validator: (v) =>
+                    (v ?? '').isEmpty ? 'Enter your password' : null,
                 onSubmitted: (_) => _submit(),
                 trailing: FieldAction(
                   'Forgot?',
@@ -120,6 +141,10 @@ class _LoginFormState extends State<LoginForm>
                 label: 'Remember me',
               ),
             ),
+            if (_error != null) ...[
+              const SizedBox(height: 16),
+              AuthError(_error!),
+            ],
             const SizedBox(height: 26),
             step(PillButton(label: 'Log In', busy: _busy, onPressed: _submit)),
             const SizedBox(height: 18),
@@ -148,7 +173,7 @@ class _LoginFormState extends State<LoginForm>
   }
 }
 
-/// Asks for an email and "sends" a reset link.
+/// Asks for an email and sends a reset link.
 Future<void> showResetSheet(BuildContext context, String email) {
   return showModalBottomSheet<void>(
     context: context,
@@ -188,7 +213,14 @@ class _ResetSheetState extends State<_ResetSheet> {
     final messenger = ScaffoldMessenger.of(context);
     final navigator = Navigator.of(context);
     setState(() => _busy = true);
-    await Future<void>.delayed(const Duration(milliseconds: 1000));
+    try {
+      await AuthService.sendPasswordReset(_email.text);
+    } on Object catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      messenger.showSnackBar(SnackBar(content: Text(AuthService.explain(e))));
+      return;
+    }
     if (!mounted) return;
     navigator.pop();
     messenger.showSnackBar(

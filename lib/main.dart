@@ -1,16 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'auth/auth_screen.dart';
+import 'data/backend.dart';
+import 'intro/splash_screen.dart';
 import 'theme/odyssey_theme.dart';
 import 'theme/theme_host.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
-  // Fetch the fonts straight away so first screens draw in the right faces.
-  OdysseyType.warmUp().ignore();
+  // Restores the saved session too, so signed-in people skip log in.
+  final backend = Backend.init();
   AppColors.use(await ThemePrefs.load() ? darkPalette : lightPalette);
+  await backend;
   runApp(const OdysseyApp());
 }
 
@@ -24,7 +26,7 @@ class OdysseyApp extends StatelessWidget {
         title: 'Odyssey',
         debugShowCheckedModeBanner: false,
         theme: buildOdysseyTheme(),
-        home: const AuthScreen(),
+        home: const SplashScreen(),
       ),
     );
   }

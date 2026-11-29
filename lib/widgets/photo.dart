@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -5,30 +6,56 @@ import 'package:image_picker/image_picker.dart';
 
 import '../theme/odyssey_theme.dart';
 
-/// A photograph: one bundled with the app, or one picked from the phone.
+/// A photograph: one bundled with the app, one picked from the phone (not
+/// yet uploaded), or one stored online.
 @immutable
 class Photo {
   /// A photo in assets/photos, by file name without the extension.
-  const Photo(String this.name) : bytes = null;
+  const Photo(String this.name) : bytes = null, url = null;
 
-  /// A photo picked from the phone's gallery.
-  const Photo.picked(Uint8List this.bytes) : name = null;
+  /// A photo picked from the phone's gallery. It's uploaded when saved.
+  const Photo.picked(Uint8List this.bytes) : name = null, url = null;
+
+  /// A photo stored online, e.g. in Supabase Storage.
+  const Photo.network(String this.url) : name = null, bytes = null;
 
   final String? name;
   final Uint8List? bytes;
+  final String? url;
 
   bool get isPicked => bytes != null;
 
-  ImageProvider get provider => bytes != null
-      ? MemoryImage(bytes!)
-      : AssetImage('assets/photos/$name.jpg');
+  ImageProvider get provider => switch (this) {
+    Photo(bytes: final b?) => MemoryImage(b),
+    // Kept on disk after the first load, so feeds scroll without refetching.
+    Photo(url: final u?) => CachedNetworkImageProvider(u),
+    _ => AssetImage('assets/photos/$name.jpg'),
+  };
+
+  /// How the photo is saved: `asset:<name>` or its URL. A picked photo has
+  /// to be uploaded first.
+  String get ref {
+    if (name != null) return 'asset:$name';
+    if (url != null) return url!;
+    throw StateError('Upload a picked photo before saving it.');
+  }
+
+  /// The photo a saved [ref] points to; [fallback] when there's none.
+  static Photo fromRef(String? ref, {Photo fallback = Photos.haGiangPeak}) {
+    if (ref == null || ref.isEmpty) return fallback;
+    if (ref.startsWith('asset:')) return Photo(ref.substring(6));
+    return Photo.network(ref);
+  }
 
   @override
   bool operator ==(Object other) =>
-      other is Photo && other.name == name && identical(other.bytes, bytes);
+      other is Photo &&
+      other.name == name &&
+      other.url == url &&
+      identical(other.bytes, bytes);
 
   @override
-  int get hashCode => Object.hash(name, identityHashCode(bytes));
+  int get hashCode => Object.hash(name, url, identityHashCode(bytes));
 }
 
 /// The photos that ship with Odyssey, from Wikimedia Commons. Who took each

@@ -1,5 +1,4 @@
 import 'dart:math' as math;
-import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
@@ -47,13 +46,26 @@ class _AppShellState extends State<AppShell>
   void initState() {
     super.initState();
     _store.tab.addListener(_onTab);
+    _store.problem.addListener(_onProblem);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onProblem());
   }
 
   @override
   void dispose() {
     _store.tab.removeListener(_onTab);
+    _store.problem.removeListener(_onProblem);
     _fan.dispose();
     super.dispose();
+  }
+
+  /// Says when something couldn't load or save.
+  void _onProblem() {
+    final message = _store.problem.value;
+    if (message == null || !mounted) return;
+    _store.problem.value = null;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   void _onTab() {
@@ -105,9 +117,17 @@ class _AppShellState extends State<AppShell>
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= _wide;
+    // Both tabs stay alive so they keep their place, but the hidden one
+    // stops its animations and each repaints in its own layer.
     final pages = IndexedStack(
       index: _index,
-      children: const [HomeScreen(), MapScreen()],
+      children: [
+        for (final (i, page) in const [HomeScreen(), MapScreen()].indexed)
+          TickerMode(
+            enabled: i == _index,
+            child: RepaintBoundary(child: page),
+          ),
+      ],
     );
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value:
@@ -135,7 +155,8 @@ class _AppShellState extends State<AppShell>
                 child: Stack(
                   children: [
                     pages,
-                    // The fan's blurred backdrop.
+                    // The fan's backdrop: a tint that fades in. (A live blur
+                    // of the whole screen costs too much on most phones.)
                     AnimatedBuilder(
                       animation: _fan,
                       builder: (context, _) => _fan.value == 0
@@ -143,15 +164,9 @@ class _AppShellState extends State<AppShell>
                           : Positioned.fill(
                               child: GestureDetector(
                                 onTap: _fan.reverse,
-                                child: BackdropFilter(
-                                  filter: ui.ImageFilter.blur(
-                                    sigmaX: 10 * _fan.value,
-                                    sigmaY: 10 * _fan.value,
-                                  ),
-                                  child: ColoredBox(
-                                    color: AppColors.background.withValues(
-                                      alpha: 0.6 * _fan.value,
-                                    ),
+                                child: ColoredBox(
+                                  color: AppColors.background.withValues(
+                                    alpha: 0.86 * _fan.value,
                                   ),
                                 ),
                               ),

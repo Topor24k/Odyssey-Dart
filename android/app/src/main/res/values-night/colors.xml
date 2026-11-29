@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark mode's page colour, so a dark-mode launch has no light flash. -->
+    <color name="odyssey_launch">#FF0B0C0A</color>
+</resources>

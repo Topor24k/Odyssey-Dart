@@ -4,7 +4,9 @@ import 'package:flutter/services.dart';
 import '../data/app_store.dart';
 import '../data/models.dart';
 import '../theme/odyssey_theme.dart';
+import 'logo.dart';
 import 'motion.dart';
+import 'photo.dart';
 
 // Formatting ─────────────────────────────────────────────────────────────
 
@@ -86,51 +88,22 @@ String coordLabel(double lat, double lng, {int digits = 2}) =>
 
 // Brand ──────────────────────────────────────────────────────────────────
 
-/// The Odyssey wordmark: the name in the display face, with a lime dot.
+/// The Odyssey logo: the loop-and-home mark with the name beside it.
 class Wordmark extends StatelessWidget {
   const Wordmark({super.key, this.size = 24, this.color});
 
+  /// Roughly the name's text size.
   final double size;
   final Color? color;
 
   @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: 'Odyssey',
-      excludeSemantics: true,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Text(
-            'odyssey',
-            style: OdysseyType.display(
-              size,
-              color: color ?? AppColors.foreground,
-              weight: FontWeight.w700,
-              height: 1,
-            ),
-          ),
-          Padding(
-            padding: EdgeInsets.only(left: 2, bottom: size * 0.12),
-            child: Container(
-              width: size * 0.26,
-              height: size * 0.26,
-              decoration: BoxDecoration(
-                color: AppColors.accent,
-                shape: BoxShape.circle,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) =>
+      OdysseyLogo(height: size * 1.2, color: color);
 }
 
 // People ─────────────────────────────────────────────────────────────────
 
-/// A round initials avatar in the person's own tint.
+/// A person's profile picture, or their initials in their own tint.
 class Avatar extends StatelessWidget {
   const Avatar(this.person, {super.key, this.size = 40, this.border});
 
@@ -142,25 +115,35 @@ class Avatar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final me = person.id == 'me';
+    final photo = person.avatar;
     return Container(
       width: size,
       height: size,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        color: person.id == 'me' ? AppColors.inkCard : person.tint,
+        color: me ? AppColors.inkCard : person.tint,
         border: border == null
             ? null
             : Border.all(color: border!, width: size > 40 ? 3 : 2),
       ),
-      child: Text(
-        person.initials,
-        style: OdysseyType.sans(
-          size * 0.36,
-          color: person.id == 'me' ? AppColors.accent : Colors.white,
-          weight: FontWeight.w600,
-        ),
-      ),
+      child: photo != null
+          ? ClipOval(
+              child: PhotoImage(
+                photo,
+                width: size,
+                background: me ? AppColors.inkCard : person.tint,
+              ),
+            )
+          : Text(
+              person.initials,
+              style: OdysseyType.sans(
+                size * 0.36,
+                color: me ? AppColors.accent : Colors.white,
+                weight: FontWeight.w600,
+              ),
+            ),
     );
   }
 }
@@ -780,6 +763,7 @@ class FriendButton extends StatelessWidget {
         final (label, icon, dark) = switch (status) {
           FriendStatus.none => ('Add', Icons.person_add_alt_1_outlined, true),
           FriendStatus.requested => ('Requested', Icons.schedule, false),
+          FriendStatus.incoming => ('Accept', Icons.how_to_reg_outlined, true),
           FriendStatus.friends => ('Friends', Icons.check, false),
         };
         return _PillAction(
@@ -792,8 +776,18 @@ class FriendButton extends StatelessWidget {
             switch (status) {
               case FriendStatus.none:
                 store.addFriend(person.id);
+              case FriendStatus.incoming:
+                store.addFriend(person.id);
+                ScaffoldMessenger.of(context)
+                  ..hideCurrentSnackBar()
+                  ..showSnackBar(
+                    SnackBar(
+                      content: Text('You and ${person.firstName} are friends.'),
+                    ),
+                  );
               case FriendStatus.requested:
-                break;
+                // Tapping again withdraws the request.
+                store.removeFriend(person.id);
               case FriendStatus.friends:
                 store.removeFriend(person.id);
                 ScaffoldMessenger.of(context)

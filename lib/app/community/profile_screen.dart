@@ -40,11 +40,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final ok = await confirmAction(
       context,
       title: 'Sign out?',
-      body: 'You can sign back in any time. Your drafts on this phone stay.',
+      body:
+          "You can sign back in any time. Everything you've saved stays in "
+          'your account.',
       action: 'Sign out',
     );
     if (!ok || !mounted) return;
-    Navigator.of(context).pushAndRemoveUntil(
+    final navigator = Navigator.of(context);
+    // Let anything still saving finish first, briefly.
+    await _store.flush().timeout(
+      const Duration(seconds: 3),
+      onTimeout: () => [],
+    );
+    await _store.signOut();
+    navigator.pushAndRemoveUntil(
       MaterialPageRoute<void>(builder: (_) => const AuthScreen()),
       (_) => false,
     );
@@ -81,18 +90,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     ),
                     const SizedBox(height: AppSpace.xs),
                     Text(
-                      '${person.handle} · ${person.base}',
+                      [
+                        person.handle,
+                        if (person.base.isNotEmpty) person.base,
+                      ].join(' · '),
                       style: OdysseyType.sans(15, color: AppColors.muted),
                     ),
-                    const SizedBox(height: AppSpace.m),
-                    Text(
-                      person.bio,
-                      style: OdysseyType.sans(
-                        15,
-                        color: AppColors.body,
-                        height: 1.5,
+                    if (person.bio.isNotEmpty) ...[
+                      const SizedBox(height: AppSpace.m),
+                      Text(
+                        person.bio,
+                        style: OdysseyType.sans(
+                          15,
+                          color: AppColors.body,
+                          height: 1.5,
+                        ),
                       ),
-                    ),
+                    ] else if (_isMe) ...[
+                      const SizedBox(height: AppSpace.m),
+                      Text(
+                        'Add a line about how you travel in Edit profile.',
+                        style: OdysseyType.sans(15, color: AppColors.muted),
+                      ),
+                    ],
                     const SizedBox(height: AppSpace.l),
                     if (!_isMe)
                       Align(
@@ -163,11 +183,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                           _Row(
                             icon: Icons.edit_outlined,
                             label: 'Edit profile',
-                            value: 'Coming soon',
-                            onTap: () => toast(
-                              context,
-                              'Editing profiles is coming soon.',
-                            ),
+                            value: 'Photo, name, email, password',
+                            onTap: () => openEditProfile(context),
                           ),
                           _Row(
                             icon: Icons.logout_rounded,
@@ -295,7 +312,46 @@ class _Cover extends StatelessWidget {
           Positioned(
             left: AppSpace.screen,
             bottom: 0,
-            child: Avatar(person, size: 88, border: AppColors.background),
+            child: person.id == 'me'
+                ? Semantics(
+                    button: true,
+                    label: 'Change profile photo',
+                    child: GestureDetector(
+                      onTap: () => openEditProfile(context),
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          Avatar(
+                            person,
+                            size: 88,
+                            border: AppColors.background,
+                          ),
+                          Positioned(
+                            right: -2,
+                            bottom: 2,
+                            child: Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: AppColors.accent,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: AppColors.background,
+                                  width: 2,
+                                ),
+                              ),
+                              child: Icon(
+                                Icons.photo_camera_rounded,
+                                size: 15,
+                                color: AppColors.onAccent,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : Avatar(person, size: 88, border: AppColors.background),
           ),
         ],
       ),

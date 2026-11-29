@@ -3,13 +3,13 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 
-import '../theme/odyssey_theme.dart';
 import '../widgets/photo.dart';
+import 'backend.dart';
 import 'intro_prefs.dart';
 import 'models.dart';
-import 'sample.dart';
+import 'remote.dart';
 
-enum FriendStatus { none, requested, friends }
+export 'remote.dart' show FriendStatus;
 
 /// What a reminder card on Home asks you to do.
 enum NudgeKind { documentDay, postPlan, finishDraft }
@@ -40,13 +40,20 @@ class Nudge {
 }
 
 /// Everything in the app: stories, plans, your schedule, reactions,
-/// comments, saves and friends. Lives for the session only.
+/// comments, saves and friends — loaded from Supabase after signing in.
+///
+/// Changes show at once and are saved in the background: each story, plan
+/// or schedule item has its own queue, so saves land in order and only the
+/// latest version is written. If a save fails, [problem] says so.
 class AppStore extends ChangeNotifier {
   AppStore._();
 
   static final instance = AppStore._();
 
-  /// The bottom-bar tab: Home, Stories, Map, Plans, Schedule.
+  /// Where data is loaded from and saved to. Tests swap in [OfflineRemote].
+  Remote remote = SupabaseRemote();
+
+  /// The bottom-bar tab: Home or Map.
   final tab = ValueNotifier<int>(0);
 
   /// Set to a story's or plan's id to ask the map to show it.
@@ -55,18 +62,102 @@ class AppStore extends ChangeNotifier {
   /// When reminders appear. Loaded from the phone on sign in.
   final reminders = ValueNotifier<ReminderSettings>(const ReminderSettings());
 
-  String _userName = 'Wayfarer';
+  /// The last thing that went wrong, as a message to show. The app shell
+  /// shows it and clears it.
+  final problem = ValueNotifier<String?>(null);
 
-  String get userName => _userName;
+  bool _loading = false;
+  bool _loaded = false;
 
-  void signIn(String name) {
-    _userName = name;
-    tab.value = 0;
-    ReminderPrefs.load().then((r) {
-      reminders.value = r;
-      notifyListeners();
-    });
+  /// True while the journal is (re)loading.
+  bool get loading => _loading;
+
+  /// True once the journal has loaded at least once since signing in.
+  bool get loaded => _loaded;
+
+  String get userName => me.name;
+
+  DateTime get today => DateUtils.dateOnly(DateTime.now());
+
+  /// A new id for anything that gets saved.
+  String newId([String _ = '']) => newUuid();
+
+  // Loading ──────────────────────────────────────────────────────────────
+
+  /// Loads everything for the signed-in person. Safe to call again to
+  /// refresh.
+  Future<void> load() async {
+    _loading = true;
     notifyListeners();
+    try {
+      final s = await remote.load();
+      _me = s.me;
+      _people
+        ..clear()
+        ..addAll(s.people);
+      _stories
+        ..clear()
+        ..addAll(s.stories);
+      _plans
+        ..clear()
+        ..addAll(s.plans);
+      _schedule
+        ..clear()
+        ..addAll(s.schedule);
+      _friends
+        ..clear()
+        ..addAll(s.friends);
+      _reactions
+        ..clear()
+        ..addAll({
+          for (final e in s.reactions.entries) e.key: {...e.value},
+        });
+      _comments
+        ..clear()
+        ..addAll({
+          for (final e in s.comments.entries) e.key: [...e.value],
+        });
+      _commentReactions
+        ..clear()
+        ..addAll({
+          for (final e in s.commentReactions.entries) e.key: {...e.value},
+        });
+      _saved
+        ..clear()
+        ..addAll(s.saved);
+      _loaded = true;
+    } on Object catch (e) {
+      _report(e, 'Couldn\'t load your journal. Pull down on Home to retry.');
+    } finally {
+      _loading = false;
+      notifyListeners();
+    }
+    reminders.value = await ReminderPrefs.load();
+    notifyListeners();
+  }
+
+  /// Forgets everything, e.g. after signing out.
+  void reset() {
+    _me = null;
+    _loaded = false;
+    _people.clear();
+    _directory.clear();
+    _stories.clear();
+    _plans.clear();
+    _schedule.clear();
+    _friends.clear();
+    _reactions.clear();
+    _comments.clear();
+    _commentReactions.clear();
+    _saved.clear();
+    _dismissed.clear();
+    tab.value = 0;
+    notifyListeners();
+  }
+
+  Future<void> signOut() async {
+    await AuthService.signOut();
+    reset();
   }
 
   void setReminders(ReminderSettings settings) {
@@ -75,29 +166,135 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Person get me => Person(
-    id: 'me',
-    name: _userName,
-    handle: '@${_userName.toLowerCase().replaceAll(' ', '')}',
-    base: 'Hà Nội, Vietnam',
-    bio: 'Tracing Southeast Asia one journey at a time.',
-    tint: AppColors.ink,
-    style: 'Wayfarer',
-    friends: friendCount,
-    cover: Photos.lanHa,
-  );
+  // Saving ───────────────────────────────────────────────────────────────
+
+  final Map<String, Future<void>> _queues = {};
+  final Set<String> _waiting = {};
+
+  /// Runs [save] after any save already queued under [key]. While one is
+  /// waiting its turn, more calls add nothing: [save] reads the latest
+  /// state when it runs, so one write covers them all.
+  void _sync(String key, Future<void> Function() save, {String? failure}) {
+    if (!_waiting.add(key)) return;
+    _queues[key] = (_queues[key] ?? Future.value()).then((_) async {
+      _waiting.remove(key);
+      try {
+        await save();
+      } on Object catch (e) {
+        _report(
+          e,
+          failure ?? 'Couldn\'t save that change. Check your connection.',
+        );
+      }
+    });
+  }
+
+  /// Waits for every queued save, e.g. before signing out.
+  Future<void> flush() => Future.wait(_queues.values);
+
+  void _report(Object error, String message) {
+    debugPrint('Odyssey: $error');
+    final explained = AuthService.explain(error);
+    problem.value = explained.startsWith('No connection') ? explained : message;
+  }
+
+  // Photos picked on the phone are uploaded once, then reused.
+  final _uploads = Expando<Future<String>>();
+
+  Future<Photo> _uploaded(Photo photo) async {
+    final bytes = photo.bytes;
+    if (bytes == null) return photo;
+    final pending = _uploads[bytes] ??= remote.upload(bytes);
+    try {
+      return Photo.network(await pending);
+    } on Object {
+      _uploads[bytes] = null; // Try again on the next save.
+      rethrow;
+    }
+  }
+
+  Future<List<Photo>> _uploadedAll(List<Photo> photos) =>
+      Future.wait(photos.map(_uploaded));
+
+  // People ───────────────────────────────────────────────────────────────
+
+  Person? _me;
+  final Map<String, Person> _people = {};
+  final List<Person> _directory = [];
+
+  Person get me {
+    final base =
+        _me ??
+        Person(
+          id: 'me',
+          name: 'Wayfarer',
+          handle: '@wayfarer',
+          base: '',
+          bio: '',
+          tint: Person.tintFor('me'),
+          style: 'Wayfarer',
+        );
+    return base.copyWith(friends: friendCount);
+  }
 
   Person person(String id) =>
-      id == 'me' ? me : Sample.people.firstWhere((p) => p.id == id);
+      id == 'me' ? me : (_people[id] ?? Person.unknown(id));
 
-  String newId(String prefix) =>
-      '$prefix-${DateTime.now().microsecondsSinceEpoch}';
+  /// Saves your profile: new photos are uploaded first. Throws if it
+  /// couldn't be saved, so the edit screen can say so and keep your edits.
+  Future<void> updateProfile({
+    String? name,
+    String? location,
+    String? bio,
+    String? style,
+    Photo? avatar,
+    bool removeAvatar = false,
+    Photo? cover,
+  }) async {
+    final before = _me ?? me;
+    var next = before.copyWith(
+      name: name,
+      base: location,
+      bio: bio,
+      style: style,
+      avatar: avatar,
+      clearAvatar: removeAvatar,
+      cover: cover,
+    );
+    final uploadedAvatar = next.avatar == null
+        ? null
+        : await _uploaded(next.avatar!);
+    next = next.copyWith(
+      avatar: uploadedAvatar,
+      clearAvatar: uploadedAvatar == null,
+      cover: await _uploaded(next.cover),
+    );
+    await remote.saveProfile(next);
+    _me = next;
+    notifyListeners();
+  }
 
-  DateTime get today => DateUtils.dateOnly(DateTime.now());
+  /// Travellers to discover, for Community. Empty until [loadDirectory].
+  List<Person> get directory => List.unmodifiable(_directory);
+
+  Future<void> loadDirectory() async {
+    try {
+      final people = await remote.directory();
+      _directory
+        ..clear()
+        ..addAll(people);
+      for (final p in people) {
+        _people[p.id] = p;
+      }
+      notifyListeners();
+    } on Object catch (e) {
+      _report(e, 'Couldn\'t load travellers. Pull down to try again.');
+    }
+  }
 
   // Stories ──────────────────────────────────────────────────────────────
 
-  final List<Story> _stories = [...Sample.stories];
+  final List<Story> _stories = [];
 
   Story? story(String id) => _stories.where((s) => s.id == id).firstOrNull;
 
@@ -115,6 +312,7 @@ class AppStore extends ChangeNotifier {
     final i = _stories.indexWhere((s) => s.id == story.id);
     i >= 0 ? _stories[i] = story : _stories.add(story);
     notifyListeners();
+    _syncStory(story.id);
   }
 
   /// Takes a story away; returns it so it can be put back.
@@ -123,12 +321,31 @@ class AppStore extends ChangeNotifier {
     if (i < 0) return null;
     final removed = _stories.removeAt(i);
     notifyListeners();
+    _syncStory(id);
     return removed;
   }
 
+  void _syncStory(String id) => _sync('story:$id', () async {
+    final s = story(id);
+    if (s == null) return remote.deleteStory(id);
+    // Upload any photos picked on the phone, then save the story with
+    // their links (and keep those, so they aren't uploaded again).
+    final cover = await _uploaded(s.cover);
+    final blocks = [
+      for (final b in s.blocks)
+        b is ImageBlock
+            ? ImageBlock(await _uploaded(b.photo), caption: b.caption)
+            : b,
+    ];
+    final saved = s.copyWith(cover: cover, blocks: blocks);
+    final i = _stories.indexWhere((x) => x.id == id);
+    if (i >= 0 && identical(_stories[i], s)) _stories[i] = saved;
+    await remote.saveStory(saved);
+  }, failure: 'Couldn\'t save your story. It\'s kept here; try again.');
+
   // Plans ────────────────────────────────────────────────────────────────
 
-  final List<TripPlan> _plans = [...Sample.plans];
+  final List<TripPlan> _plans = [];
 
   TripPlan? plan(String id) => _plans.where((p) => p.id == id).firstOrNull;
 
@@ -156,17 +373,18 @@ class AppStore extends ChangeNotifier {
     List<String> companionIds = const [],
   }) {
     final plan = TripPlan(
-      id: newId('tp'),
+      id: newId(),
       authorId: 'me',
       title: title,
       summary: '',
       cover: cover,
       start: DateUtils.dateOnly(start),
       companionIds: companionIds,
-      days: [for (var i = 0; i < dayCount; i++) PlanDay(id: newId('d$i'))],
+      days: [for (var i = 0; i < dayCount; i++) PlanDay(id: newId())],
     );
     _plans.add(plan);
     notifyListeners();
+    _syncPlan(plan.id);
     return plan;
   }
 
@@ -175,7 +393,24 @@ class AppStore extends ChangeNotifier {
     if (i < 0 || _plans[i].posted) return; // Posted plans are settled.
     _plans[i] = change(_plans[i]);
     notifyListeners();
+    _syncPlan(planId);
   }
+
+  void _syncPlan(String id) => _sync('plan:$id', () async {
+    final p = plan(id);
+    if (p == null) return remote.deletePlan(id);
+    final cover = await _uploaded(p.cover);
+    final days = [
+      for (final d in p.days)
+        d.photos.any((ph) => ph.isPicked)
+            ? d.copyWith(photos: await _uploadedAll(d.photos))
+            : d,
+    ];
+    final saved = p.copyWith(cover: cover, days: days);
+    final i = _plans.indexWhere((x) => x.id == id);
+    if (i >= 0 && identical(_plans[i], p)) _plans[i] = saved;
+    await remote.savePlan(saved);
+  }, failure: 'Couldn\'t save your plan. It\'s kept here; try again.');
 
   void editPlan(
     String planId, {
@@ -210,7 +445,7 @@ class AppStore extends ChangeNotifier {
     (p) => p.copyWith(
       days: [
         ...p.days,
-        PlanDay(id: newId('d')),
+        PlanDay(id: newId()),
       ],
     ),
   );
@@ -273,6 +508,7 @@ class AppStore extends ChangeNotifier {
     if (i < 0 || !_plans[i].canPost(DateTime.now())) return;
     _plans[i] = _plans[i].copyWith(posted: true, postedAt: DateTime.now());
     notifyListeners();
+    _syncPlan(planId);
   }
 
   /// Copies someone's itinerary into your plans, starting next week. Their
@@ -280,7 +516,7 @@ class AppStore extends ChangeNotifier {
   TripPlan copyPlan(String planId) {
     final source = plan(planId)!;
     final copy = TripPlan(
-      id: newId('tp'),
+      id: newId(),
       authorId: 'me',
       title: source.title,
       summary: source.summary,
@@ -289,11 +525,12 @@ class AppStore extends ChangeNotifier {
       copiedFrom: source.id,
       days: [
         for (final d in source.days)
-          PlanDay(id: newId('d'), stops: [for (final s in d.stops) s]),
+          PlanDay(id: newId(), stops: [for (final s in d.stops) s]),
       ],
     );
     _plans.add(copy);
     notifyListeners();
+    _syncPlan(copy.id);
     return copy;
   }
 
@@ -302,6 +539,7 @@ class AppStore extends ChangeNotifier {
     if (i < 0) return null;
     final removed = _plans.removeAt(i);
     notifyListeners();
+    _syncPlan(planId);
     return removed;
   }
 
@@ -310,6 +548,7 @@ class AppStore extends ChangeNotifier {
     final i = _plans.indexWhere((p) => p.id == plan.id);
     i >= 0 ? _plans[i] = plan : _plans.add(plan);
     notifyListeners();
+    _syncPlan(plan.id);
   }
 
   /// Your plans' days that fall on [day].
@@ -328,35 +567,37 @@ class AppStore extends ChangeNotifier {
 
   Shareable? post(String id) => story(id) ?? plan(id);
 
-  final Map<String, Reaction> _myReactions = {};
-  final Map<String, List<Comment>> _comments = {
-    for (final e in Sample.comments.entries) e.key: [...e.value],
-  };
+  /// Post id → who reacted → how.
+  final Map<String, Map<String, Reaction>> _reactions = {};
+  final Map<String, List<Comment>> _comments = {};
+  final Map<String, Map<String, Reaction>> _commentReactions = {};
   final Set<String> _saved = {};
 
-  Reaction? reactionOf(String postId) => _myReactions[postId];
+  Reaction? reactionOf(String postId) => _reactions[postId]?['me'];
 
   /// Sets your reaction, or clears it with null.
   void react(String postId, Reaction? reaction) {
-    reaction == null
-        ? _myReactions.remove(postId)
-        : _myReactions[postId] = reaction;
+    final map = _reactions[postId] ??= {};
+    reaction == null ? map.remove('me') : map['me'] = reaction;
     notifyListeners();
+    _sync(
+      'react:$postId',
+      () => remote.setReaction(postId, reactionOf(postId)),
+    );
   }
 
   Map<Reaction, int> reactionCounts(String postId) =>
-      _withMine(Sample.reactions[postId], _myReactions[postId]);
+      _count(_reactions[postId]);
 
-  int totalReactions(String postId) => _sum(reactionCounts(postId));
+  int totalReactions(String postId) => _reactions[postId]?.length ?? 0;
 
-  static Map<Reaction, int> _withMine(Map<Reaction, int>? base, Reaction? r) {
-    final counts = {...?base};
-    if (r != null) counts[r] = (counts[r] ?? 0) + 1;
+  static Map<Reaction, int> _count(Map<String, Reaction>? byPerson) {
+    final counts = <Reaction, int>{};
+    for (final r in byPerson?.values ?? const <Reaction>[]) {
+      counts[r] = (counts[r] ?? 0) + 1;
+    }
     return counts;
   }
-
-  static int _sum(Map<Reaction, int> counts) =>
-      counts.values.fold(0, (a, b) => a + b);
 
   /// Every comment on a post, replies included, oldest first.
   List<Comment> comments(String postId) => _comments[postId] ?? const [];
@@ -383,7 +624,7 @@ class AppStore extends ChangeNotifier {
       parentId = target.parentId ?? target.id;
     }
     final comment = Comment(
-      id: newId('c'),
+      id: newId(),
       authorId: 'me',
       text: text,
       at: DateTime.now(),
@@ -391,40 +632,45 @@ class AppStore extends ChangeNotifier {
     );
     list.add(comment);
     notifyListeners();
+    _sync(
+      'comment:${comment.id}',
+      () => remote.addComment(postId, comment),
+      failure: 'Couldn\'t post your comment. Check your connection.',
+    );
     return comment;
   }
 
-  final Map<String, Reaction> _myCommentReactions = {};
-
   Reaction? commentReactionOf(String commentId) =>
-      _myCommentReactions[commentId];
+      _commentReactions[commentId]?['me'];
 
   /// Sets your reaction to a comment, or clears it with null.
   void reactToComment(String commentId, Reaction? reaction) {
-    reaction == null
-        ? _myCommentReactions.remove(commentId)
-        : _myCommentReactions[commentId] = reaction;
+    final map = _commentReactions[commentId] ??= {};
+    reaction == null ? map.remove('me') : map['me'] = reaction;
     notifyListeners();
+    _sync(
+      'comment-react:$commentId',
+      () => remote.setCommentReaction(commentId, commentReactionOf(commentId)),
+    );
   }
 
-  Map<Reaction, int> commentReactionCounts(String commentId) => _withMine(
-    Sample.commentReactions[commentId],
-    _myCommentReactions[commentId],
-  );
+  Map<Reaction, int> commentReactionCounts(String commentId) =>
+      _count(_commentReactions[commentId]);
 
   int totalCommentReactions(String commentId) =>
-      _sum(commentReactionCounts(commentId));
+      _commentReactions[commentId]?.length ?? 0;
 
   bool isSaved(String postId) => _saved.contains(postId);
 
   void toggleSave(String postId) {
     _saved.contains(postId) ? _saved.remove(postId) : _saved.add(postId);
     notifyListeners();
+    _sync('save:$postId', () => remote.setSaved(postId, isSaved(postId)));
   }
 
   // Schedule ─────────────────────────────────────────────────────────────
 
-  final List<ScheduleItem> _schedule = [...Sample.schedule];
+  final List<ScheduleItem> _schedule = [];
 
   ScheduleItem? scheduleItem(String id) =>
       _schedule.where((s) => s.id == id).firstOrNull;
@@ -446,9 +692,17 @@ class AppStore extends ChangeNotifier {
     }).toList()..sort((a, b) => b.start.compareTo(a.start));
   }
 
+  void _syncSchedule(String id) => _sync('schedule:$id', () {
+    final item = scheduleItem(id);
+    return item == null
+        ? remote.deleteScheduleItem(id)
+        : remote.saveScheduleItem(item);
+  });
+
   void addScheduleItem(ScheduleItem item) {
     _schedule.add(item);
     notifyListeners();
+    _syncSchedule(item.id);
   }
 
   /// Moves something to a new date and time — it didn't happen, or the
@@ -458,13 +712,15 @@ class AppStore extends ChangeNotifier {
     if (i < 0) return;
     _schedule[i] = _schedule[i].copyWith(start: start);
     notifyListeners();
+    _syncSchedule(id);
   }
 
   /// Puts a copy of something on a new date, to do it again.
   ScheduleItem repeatScheduleItem(String id, DateTime start) {
-    final copy = scheduleItem(id)!.copyWith(id: newId('sc'), start: start);
+    final copy = scheduleItem(id)!.copyWith(id: newId(), start: start);
     _schedule.add(copy);
     notifyListeners();
+    _syncSchedule(copy.id);
     return copy;
   }
 
@@ -473,6 +729,7 @@ class AppStore extends ChangeNotifier {
     if (i < 0) return null;
     final removed = _schedule.removeAt(i);
     notifyListeners();
+    _syncSchedule(id);
     return removed;
   }
 
@@ -532,7 +789,9 @@ class AppStore extends ChangeNotifier {
             kind: NudgeKind.finishDraft,
             id: 'draft-${s.id}',
             title: 'Your draft is waiting',
-            body: '“${s.title}” isn\'t published yet.',
+            body:
+                '“${s.title.isEmpty ? 'Untitled' : s.title}” isn\'t '
+                'published yet.',
             action: 'Finish it',
             storyId: s.id,
           ),
@@ -544,36 +803,51 @@ class AppStore extends ChangeNotifier {
 
   // Friends ──────────────────────────────────────────────────────────────
 
-  final Map<String, FriendStatus> _friends = {
-    for (final id in Sample.friendIds) id: FriendStatus.friends,
-  };
+  final Map<String, FriendStatus> _friends = {};
 
   FriendStatus statusOf(String personId) =>
       _friends[personId] ?? FriendStatus.none;
 
   bool isFriend(String personId) => statusOf(personId) == FriendStatus.friends;
 
-  List<Person> get friends =>
-      Sample.people.where((p) => isFriend(p.id)).toList();
+  List<Person> get friends => [
+    for (final e in _friends.entries)
+      if (e.value == FriendStatus.friends) person(e.key),
+  ];
+
+  /// People who've asked to be your friend.
+  List<Person> get friendRequests => [
+    for (final e in _friends.entries)
+      if (e.value == FriendStatus.incoming) person(e.key),
+  ];
 
   int get friendCount =>
       _friends.values.where((s) => s == FriendStatus.friends).length;
 
-  /// Sends a request; the other wayfarer accepts a moment later.
+  /// Asks someone to be your friend — or accepts, if they asked you.
   void addFriend(String personId) {
-    _friends[personId] = FriendStatus.requested;
+    final status = statusOf(personId);
+    if (status == FriendStatus.friends || status == FriendStatus.requested) {
+      return;
+    }
+    final accepting = status == FriendStatus.incoming;
+    _friends[personId] = accepting
+        ? FriendStatus.friends
+        : FriendStatus.requested;
     notifyListeners();
-    Timer(const Duration(milliseconds: 1500), () {
-      if (_friends[personId] == FriendStatus.requested) {
-        _friends[personId] = FriendStatus.friends;
-        notifyListeners();
-      }
-    });
+    _sync(
+      'friend:$personId',
+      () => accepting
+          ? remote.acceptFriend(personId)
+          : remote.requestFriend(personId),
+    );
   }
 
+  /// Ends a friendship, or withdraws or declines a request.
   void removeFriend(String personId) {
-    _friends.remove(personId);
+    if (_friends.remove(personId) == null) return;
     notifyListeners();
+    _sync('friend:$personId', () => remote.removeFriend(personId));
   }
 
   // Map ──────────────────────────────────────────────────────────────────
@@ -584,5 +858,7 @@ class AppStore extends ChangeNotifier {
     mapFocus.value = id;
   }
 
-  LatLng get home => const LatLng(21.0285, 105.8542);
+  /// Where a new pin starts: your latest story's place, or Hà Nội.
+  LatLng get home =>
+      myStories.firstOrNull?.point ?? const LatLng(21.0285, 105.8542);
 }

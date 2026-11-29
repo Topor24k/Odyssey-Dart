@@ -1,6 +1,5 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 /// One full set of colours. Odyssey has a light and a dark one.
 @immutable
@@ -217,9 +216,14 @@ double _snap(double size) {
 
 const _tabular = [FontFeature.tabularFigures()];
 
-/// Bricolage Grotesque for display, Geist for everything else. Numbers are
-/// always tabular, so figures line up and don't jump as they change.
+/// Bricolage Grotesque for display, Geist for everything else — both
+/// bundled in assets/fonts, so text is right from the first frame, even
+/// offline. Numbers are always tabular, so figures line up and don't jump
+/// as they change.
 abstract final class OdysseyType {
+  static const _display = 'BricolageGrotesque';
+  static const _ui = 'Geist';
+
   /// Headlines and big numbers. Long text set through here (a tall
   /// [height]) falls back to the UI face, which reads better in paragraphs.
   static TextStyle display(
@@ -233,7 +237,8 @@ abstract final class OdysseyType {
     final s = _snap(size);
     final reading = italic || (height != null && height >= 1.4);
     if (reading) {
-      return GoogleFonts.geist(
+      return TextStyle(
+        fontFamily: _ui,
         fontSize: s,
         color: color ?? AppColors.foreground,
         fontWeight: weight.value > 500 ? FontWeight.w500 : FontWeight.w400,
@@ -242,7 +247,8 @@ abstract final class OdysseyType {
         fontFeatures: _tabular,
       );
     }
-    return GoogleFonts.bricolageGrotesque(
+    return TextStyle(
+      fontFamily: _display,
       fontSize: s,
       color: color ?? AppColors.foreground,
       fontWeight: weight.value < 600 ? FontWeight.w600 : weight,
@@ -259,7 +265,8 @@ abstract final class OdysseyType {
     FontWeight weight = FontWeight.w400,
     double letterSpacing = 0,
     double? height,
-  }) => GoogleFonts.geist(
+  }) => TextStyle(
+    fontFamily: _ui,
     fontSize: _snap(size < 12 ? 12 : size),
     color: color ?? AppColors.foreground,
     fontWeight: weight,
@@ -275,25 +282,14 @@ abstract final class OdysseyType {
     Color? color,
     double letterSpacing = 0.2,
     FontWeight weight = FontWeight.w600,
-  }) => GoogleFonts.geist(
+  }) => TextStyle(
+    fontFamily: _ui,
     fontSize: _snap(size < 12 ? 12 : size),
     color: color ?? AppColors.muted,
     fontWeight: weight,
     letterSpacing: letterSpacing,
     fontFeatures: _tabular,
   );
-
-  /// Starts every face downloading so text is ready when it first shows.
-  static Future<void> warmUp() {
-    display(24);
-    display(24, weight: FontWeight.w700);
-    sans(15);
-    sans(15, weight: FontWeight.w500);
-    sans(15, weight: FontWeight.w600);
-    sans(15, weight: FontWeight.w700);
-    display(17, italic: true);
-    return GoogleFonts.pendingFonts();
-  }
 }
 
 ThemeData buildOdysseyTheme() {

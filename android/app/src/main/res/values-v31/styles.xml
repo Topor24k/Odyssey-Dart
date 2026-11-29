@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Android 12+ draws its own splash; keep it a blank screen in the
-         sign-in backdrop's colour so the app appears without a jump. -->
+         page colour so the app's animated logo is the first thing seen. -->
     <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
         <item name="android:windowBackground">@drawable/launch_background</item>
         <item name="android:windowSplashScreenBackground">@color/odyssey_launch</item>

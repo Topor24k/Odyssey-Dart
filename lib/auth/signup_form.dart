@@ -1,23 +1,26 @@
 import 'package:flutter/material.dart';
 
+import '../data/backend.dart';
 import 'auth_widgets.dart';
 import 'validators.dart';
 
-/// Create an account with a name, email and password, or with Gmail.
-///
-/// UI only: a valid form "creates" the account after a short pause.
+/// Create an account with a name, email and password (Supabase Auth).
 class SignUpForm extends StatefulWidget {
   const SignUpForm({
     super.key,
     required this.onLogIn,
     required this.onCreated,
+    required this.onConfirmEmail,
     this.entranceDelay = Duration.zero,
   });
 
   final VoidCallback onLogIn;
 
-  /// Called with the new wayfarer's first name.
-  final ValueChanged<String> onCreated;
+  /// Called with the new wayfarer's first name when the account is ready.
+  final Future<void> Function(String name) onCreated;
+
+  /// Called with the email when the account has to be confirmed first.
+  final ValueChanged<String> onConfirmEmail;
   final Duration entranceDelay;
 
   @override
@@ -37,6 +40,7 @@ class _SignUpFormState extends State<SignUpForm>
   bool _agreed = false;
   bool _agreementMissing = false;
   bool _busy = false;
+  String? _error;
 
   @override
   void initState() {
@@ -59,19 +63,37 @@ class _SignUpFormState extends State<SignUpForm>
     FocusScope.of(context).unfocus();
     final valid = _form.currentState!.validate();
     setState(() => _agreementMissing = !_agreed);
-    if (!valid || !_agreed) return;
-    setState(() => _busy = true);
-    await Future<void>.delayed(const Duration(milliseconds: 1500));
-    if (!mounted) return;
-    setState(() => _busy = false);
-    widget.onCreated(_name.text.trim().split(RegExp(r'\s+')).first);
+    if (!valid || !_agreed || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final ready = await AuthService.signUp(
+        name: _name.text,
+        email: _email.text,
+        password: _password.text,
+      );
+      if (ready) {
+        await AuthPrefs.setRemember(true);
+        await widget.onCreated(_name.text.trim());
+      } else {
+        widget.onConfirmEmail(_email.text.trim());
+      }
+    } on Object catch (e) {
+      if (mounted) setState(() => _error = AuthService.explain(e));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   void _gmail() {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        const SnackBar(content: Text('Gmail sign-up isn\'t connected yet.')),
+        const SnackBar(
+          content: Text('Google sign-up isn\'t set up yet. Use your email.'),
+        ),
       );
   }
 
@@ -143,6 +165,10 @@ class _SignUpFormState extends State<SignUpForm>
                           'privacy policy',
               ),
             ),
+            if (_error != null) ...[
+              const SizedBox(height: 16),
+              AuthError(_error!),
+            ],
             const SizedBox(height: 26),
             step(PillButton(label: 'Sign Up', busy: _busy, onPressed: _submit)),
             const SizedBox(height: 18),

@@ -3,7 +3,9 @@ import 'package:latlong2/latlong.dart';
 
 import '../widgets/photo.dart';
 
-/// A wayfarer: a friend, a collaborator, or you.
+/// A wayfarer: a friend, a collaborator, or you. Inside the app the
+/// signed-in person's id is always 'me'; the data layer swaps in the real
+/// account id when it talks to the server.
 class Person {
   const Person({
     required this.id,
@@ -16,11 +18,25 @@ class Person {
     this.friends = 0,
     this.mutuals = 0,
     this.cover = Photos.haGiangPeak,
+    this.avatar,
   });
+
+  /// Someone whose profile hasn't loaded (or no longer exists).
+  factory Person.unknown(String id) => Person(
+    id: id,
+    name: 'Traveller',
+    handle: '',
+    base: '',
+    bio: '',
+    tint: tintFor(id),
+    style: 'Wayfarer',
+  );
 
   final String id;
   final String name;
   final String handle;
+
+  /// Where they're based, e.g. "Hà Nội, Vietnam". May be empty.
   final String base;
   final String bio;
 
@@ -35,13 +51,65 @@ class Person {
   /// The photo across the top of their profile.
   final Photo cover;
 
+  /// Their profile picture; initials on [tint] when there's none.
+  final Photo? avatar;
+
   String get firstName => name.split(' ').first;
 
   String get initials {
     final parts = name.split(' ').where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
     if (parts.length == 1) return parts.first[0].toUpperCase();
     return (parts.first[0] + parts.last[0]).toUpperCase();
   }
+
+  /// A steady colour for someone's initials, picked from their id.
+  static Color tintFor(String id) {
+    const tints = [
+      Color(0xFF4F6B5A),
+      Color(0xFF5B5F7A),
+      Color(0xFF8A5A44),
+      Color(0xFF6E5A7E),
+      Color(0xFF3F6E73),
+      Color(0xFF7A6A3C),
+      Color(0xFF7A4E5C),
+      Color(0xFF4E6A86),
+    ];
+    var h = 0;
+    for (final c in id.codeUnits) {
+      h = (h * 31 + c) & 0x7fffffff;
+    }
+    return tints[h % tints.length];
+  }
+
+  Person copyWith({
+    String? name,
+    String? base,
+    String? bio,
+    String? style,
+    int? friends,
+    Photo? cover,
+    Photo? avatar,
+    bool clearAvatar = false,
+  }) {
+    final n = name ?? this.name;
+    return Person(
+      id: id,
+      name: n,
+      handle: name == null ? handle : handleFor(n),
+      base: base ?? this.base,
+      bio: bio ?? this.bio,
+      tint: tint,
+      style: style ?? this.style,
+      friends: friends ?? this.friends,
+      mutuals: mutuals,
+      cover: cover ?? this.cover,
+      avatar: clearAvatar ? null : (avatar ?? this.avatar),
+    );
+  }
+
+  static String handleFor(String name) =>
+      '@${name.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '')}';
 }
 
 /// Anything that can be posted to the feed: a story or a travelled plan.
