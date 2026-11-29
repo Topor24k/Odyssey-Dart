@@ -42,6 +42,7 @@ dependencies:
   supabase_flutter: ^2.18.3
   cached_network_image: ^4.0.7
   image: ^4.13.1
+  vector_map_tiles: 9.0.0-beta.13
 
 dev_dependencies:
   flutter_test:

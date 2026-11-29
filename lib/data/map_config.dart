@@ -1,24 +1,37 @@
-/// The map tiles. CARTO's free tiles now answer every request with an
-/// "API key required" image, so Odyssey uses MapTiler, with a key.
+/// Where the maps come from.
 ///
-/// To get a key: sign up free at https://cloud.maptiler.com, open
-/// Account → API keys, copy the default key and paste it below. In the key's
-/// settings you can restrict it to this app: under "Allowed HTTP origins
-/// or User-Agents", add `flutter_map (com.kayeen.odyssey)`, the name the
-/// app sends with every tile request.
+/// The everyday map is OpenFreeMap (https://openfreemap.org): free, no key,
+/// no sign-up and no limit on how many people use it, so it works for every
+/// user of the app, however many there are.
+///
+/// Satellite photos come from MapTiler, which needs the key below. Its free
+/// plan allows 100,000 requests a month across everyone, then pauses until
+/// the next month, so satellite is only used when someone turns it on (and
+/// asks for big 512px tiles, a quarter of the requests of small ones). Watch
+/// the usage at https://cloud.maptiler.com. In the key's settings you can
+/// restrict it to this app: under "Allowed HTTP origins or User-Agents", add
+/// `flutter_map (com.kayeen.odyssey)`, the name the app sends with every tile
+/// request.
 abstract final class MapConfig {
+  /// OpenFreeMap's quiet styles: Positron by day, Dark by night.
+  static String styleUrl({required bool dark}) =>
+      'https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'positron'}';
+
+  static const openFreeMapCredit =
+      'OpenFreeMap © OpenMapTiles · Data from OpenStreetMap';
+
   static const maptilerKey = '4XvfTohIKfvbVK1Xmxo5';
 
-  static bool get hasKey => maptilerKey.isNotEmpty;
+  /// Satellite photos with place names on top, in 512px tiles. `{r}`
+  /// becomes `@2x` on sharp screens.
+  static const satelliteUrl =
+      'https://api.maptiler.com/maps/hybrid/{z}/{x}/{y}{r}.jpg'
+      '?key=$maptilerKey';
 
-  /// Raster tiles in a quiet style, light or dark — or satellite photos
-  /// with place names on top. `{r}` becomes `@2x` on sharp screens.
-  static String tileUrl({required bool dark, bool satellite = false}) =>
-      satellite
-      ? 'https://api.maptiler.com/maps/hybrid/256/{z}/{x}/{y}{r}.jpg'
-            '?key=$maptilerKey'
-      : 'https://api.maptiler.com/maps/${dark ? 'dataviz-dark' : 'dataviz'}'
-            '/256/{z}/{x}/{y}{r}.png?key=$maptilerKey';
+  /// A plain map from MapTiler, used only if OpenFreeMap can't be reached.
+  static String backupUrl({required bool dark}) =>
+      'https://api.maptiler.com/maps/${dark ? 'dataviz-dark' : 'dataviz'}'
+      '/{z}/{x}/{y}{r}.png?key=$maptilerKey';
 
-  static const attribution = '© MapTiler © OpenStreetMap contributors';
+  static const maptilerCredit = '© MapTiler © OpenStreetMap contributors';
 }

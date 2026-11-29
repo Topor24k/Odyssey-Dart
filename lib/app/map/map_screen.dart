@@ -11,6 +11,7 @@ import '../../widgets/motion.dart';
 import '../../widgets/photo.dart';
 import '../../widgets/ui.dart';
 import '../app_shell.dart';
+import '../plans/plan_screen.dart' show showNewPlan;
 import '../routes.dart';
 import '../stories/story_editor.dart';
 
@@ -143,13 +144,6 @@ class _MapScreenState extends State<MapScreen> {
     if (_count > 0) _show(0);
   }
 
-  String get _emptyLine {
-    final whose = const ['', ' from friends', ' of yours'][_who];
-    return _mode == 0
-        ? 'No stories$whose yet.'
-        : 'No plans$whose with stops yet.';
-  }
-
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -175,7 +169,7 @@ class _MapScreenState extends State<MapScreen> {
                 ),
                 // Where the map sits until it knows its size and can fit.
                 initialCenter: seaRegion.center,
-                minZoom: 3,
+                minZoom: seaMinZoom,
                 maxZoom: 17,
                 cameraConstraint: seaConstraint,
                 backgroundColor: mapWater,
@@ -315,51 +309,64 @@ class _MapScreenState extends State<MapScreen> {
                 ],
               ),
             ),
-            Positioned(
-              left: 16,
-              bottom: cardBottom + 96 + 8,
-              child: const MapCredit(),
-            ),
+            // The credit button sits just above the cards (or the empty
+            // card, which can be taller), never over the map's middle.
             Positioned(
               left: 0,
               right: 0,
               bottom: cardBottom,
-              height: 96,
-              child: _count == 0
-                  ? Center(
-                      child: Text(
-                        _emptyLine,
-                        style: OdysseyType.sans(15, color: AppColors.ink),
-                      ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(left: 16),
+                    child: MapCredit(),
+                  ),
+                  const SizedBox(height: 8),
+                  if (_count == 0)
+                    _EmptyCard(
+                      mode: _mode,
+                      who: _who,
+                      onShowEveryone: () => _setWho(0),
+                      onPin: () => startStory(context),
+                      onPlan: () => showNewPlan(context),
                     )
-                  : PageView.builder(
-                      controller: _cards,
-                      itemCount: _count,
-                      onPageChanged: _select,
-                      itemBuilder: (context, i) => Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: _mode == 0
-                            ? _MapCard(
-                                photo: stories[i].cover,
-                                title: stories[i].title,
-                                line:
-                                    '${stories[i].place} · '
-                                    '${_store.person(stories[i].authorId).firstName}',
-                                kind: 'Story',
-                                onTap: () => openStory(context, stories[i].id),
-                              )
-                            : _MapCard(
-                                photo: plans[i].cover,
-                                title: plans[i].title,
-                                line:
-                                    '${plans[i].days.length} days · '
-                                    '${plans[i].stops.length} stops · '
-                                    '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
-                                kind: 'Plan',
-                                onTap: () => openPlan(context, plans[i].id),
-                              ),
+                  else
+                    SizedBox(
+                      height: 96,
+                      child: PageView.builder(
+                        controller: _cards,
+                        itemCount: _count,
+                        onPageChanged: _select,
+                        itemBuilder: (context, i) => Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          child: _mode == 0
+                              ? _MapCard(
+                                  photo: stories[i].cover,
+                                  title: stories[i].title,
+                                  line:
+                                      '${stories[i].place} · '
+                                      '${_store.person(stories[i].authorId).firstName}',
+                                  kind: 'Story',
+                                  onTap: () =>
+                                      openStory(context, stories[i].id),
+                                )
+                              : _MapCard(
+                                  photo: plans[i].cover,
+                                  title: plans[i].title,
+                                  line:
+                                      '${plans[i].days.length} days · '
+                                      '${plans[i].stops.length} stops · '
+                                      '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
+                                  kind: 'Plan',
+                                  onTap: () => openPlan(context, plans[i].id),
+                                ),
+                        ),
                       ),
                     ),
+                ],
+              ),
             ),
           ],
         );
@@ -397,10 +404,12 @@ class _WhoChips extends StatelessWidget {
                 button: true,
                 selected: i == selected,
                 child: Material(
-                  color: i == selected ? AppColors.inkCard : AppColors.card,
+                  color: i == selected ? AppColors.foreground : AppColors.card,
                   shape: StadiumBorder(
                     side: BorderSide(
-                      color: i == selected ? AppColors.inkCard : AppColors.line,
+                      color: i == selected
+                          ? AppColors.foreground
+                          : AppColors.line,
                     ),
                   ),
                   elevation: 1,
@@ -424,7 +433,7 @@ class _WhoChips extends StatelessWidget {
                             _icons[i],
                             size: 16,
                             color: i == selected
-                                ? AppColors.onInkCard
+                                ? AppColors.background
                                 : AppColors.ink,
                           ),
                           const SizedBox(width: 5),
@@ -433,7 +442,7 @@ class _WhoChips extends StatelessWidget {
                             style: OdysseyType.sans(
                               13,
                               color: i == selected
-                                  ? AppColors.onInkCard
+                                  ? AppColors.background
                                   : AppColors.ink,
                               weight: FontWeight.w600,
                             ),
@@ -446,6 +455,128 @@ class _WhoChips extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// What the cards strip shows when the filters leave nothing on the map:
+/// a card that says why, and the one thing to do about it.
+class _EmptyCard extends StatelessWidget {
+  const _EmptyCard({
+    required this.mode,
+    required this.who,
+    required this.onShowEveryone,
+    required this.onPin,
+    required this.onPlan,
+  });
+
+  final int mode; // 0 stories, 1 plans
+  final int who; // 0 everyone, 1 friends, 2 yours
+  final VoidCallback onShowEveryone;
+  final VoidCallback onPin;
+  final VoidCallback onPlan;
+
+  @override
+  Widget build(BuildContext context) {
+    final stories = mode == 0;
+    final (title, line) = switch ((stories, who)) {
+      (true, 1) => (
+        'No stories from friends yet',
+        'When friends post, their pins land here.',
+      ),
+      (true, 2) => (
+        'You haven\'t pinned a story yet',
+        'Pin a place and write about it.',
+      ),
+      (true, _) => (
+        'No stories on the map yet',
+        'Pin a place and be the first to share one.',
+      ),
+      (false, 1) => (
+        'No plans from friends yet',
+        'Trips your friends share show up here.',
+      ),
+      (false, 2) => (
+        'No plans with stops yet',
+        'Add stops to a plan to see its route here.',
+      ),
+      (false, _) => (
+        'No plans on the map yet',
+        'Plan a trip and add stops to draw its route.',
+      ),
+    };
+    final (action, onAction) = who == 1
+        ? ('Show everyone', onShowEveryone)
+        : stories
+        ? ('Pin a place', onPin)
+        : ('Plan a trip', onPlan);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: AppCard(
+        padding: const EdgeInsets.fromLTRB(12, 10, 10, 10),
+        child: Row(
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: AppColors.accent.withValues(alpha: 0.22),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                stories ? Icons.photo_camera_back_rounded : Icons.route_rounded,
+                color: AppColors.ink,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(
+                    title,
+                    style: OdysseyType.sans(
+                      15,
+                      color: AppColors.ink,
+                      weight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    line,
+                    style: OdysseyType.sans(13, color: AppColors.muted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Material(
+              color: AppColors.accent,
+              shape: const StadiumBorder(),
+              child: InkWell(
+                customBorder: const StadiumBorder(),
+                onTap: onAction,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  child: Text(
+                    action,
+                    style: OdysseyType.sans(
+                      13,
+                      color: AppColors.onAccent,
+                      weight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

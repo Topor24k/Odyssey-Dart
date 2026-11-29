@@ -125,7 +125,7 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
                   options: MapOptions(
                     initialCenter: insideSea(start ?? philippinesCenter),
                     initialZoom: start != null ? 10 : 5.2,
-                    minZoom: 3,
+                    minZoom: seaMinZoom,
                     maxZoom: 17,
                     cameraConstraint: seaConstraint,
                     backgroundColor: mapWater,
@@ -179,6 +179,7 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
                     duration: const Duration(milliseconds: 200),
                     child: _Hint(
                       key: ValueKey(_point == null),
+                      done: _point != null,
                       text: _point == null
                           ? 'Tap the map where it happened. Pinch to zoom in.'
                           : 'Pinned. Tap somewhere else to move it.',
@@ -244,25 +245,50 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
   }
 }
 
+/// A floating card over the map that says what to do next.
 class _Hint extends StatelessWidget {
-  const _Hint({super.key, required this.text});
+  const _Hint({super.key, required this.text, required this.done});
 
   final String text;
+  final bool done;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      padding: const EdgeInsets.fromLTRB(8, 8, 14, 8),
       decoration: BoxDecoration(
-        color: AppColors.inkCard,
-        borderRadius: BorderRadius.circular(14),
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.line),
+        boxShadow: AppShadow.e1,
       ),
       child: Row(
         children: [
-          const Icon(Icons.touch_app_outlined, color: Colors.white, size: 18),
-          const SizedBox(width: 8),
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: done
+                  ? AppColors.accent
+                  : AppColors.accent.withValues(alpha: 0.22),
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              done ? Icons.check_rounded : Icons.touch_app_rounded,
+              color: done ? AppColors.onAccent : AppColors.ink,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 10),
           Expanded(
-            child: Text(text, style: OdysseyType.sans(13, color: Colors.white)),
+            child: Text(
+              text,
+              style: OdysseyType.sans(
+                13,
+                color: AppColors.ink,
+                weight: FontWeight.w600,
+              ),
+            ),
           ),
         ],
       ),

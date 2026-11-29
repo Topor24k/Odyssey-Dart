@@ -502,7 +502,7 @@ class _RouteMapState extends State<_RouteMap> {
                   initialCameraFit: _fit(points),
                   initialCenter: insideSea(points.first),
                   initialZoom: 10,
-                  minZoom: 3,
+                  minZoom: seaMinZoom,
                   maxZoom: 17,
                   cameraConstraint: seaConstraint,
                   backgroundColor: mapWater,

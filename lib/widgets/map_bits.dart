@@ -2,21 +2,27 @@ import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vector_map_tiles/vector_map_tiles.dart';
 
 import '../data/map_config.dart';
 import '../theme/odyssey_theme.dart';
 
-/// Southeast Asia — Myanmar to Papua, Timor to Batanes. Every map stays
-/// inside it and only its tiles are ever requested.
+/// Southeast Asia — Myanmar to Papua, Timor to Batanes. Every map's centre
+/// stays inside it.
 final seaRegion = LatLngBounds(
   const LatLng(-11.5, 92.0),
   const LatLng(28.6, 141.1),
 );
 
 /// Keeps a map's centre inside Southeast Asia, so it can't be panned away.
-/// Every map using it must also start inside: give it [insideSea] as its
-/// initial centre.
+/// The map itself carries on past the edges (no tiles are cut off), so
+/// there's never a blank corner. Every map using it must also start
+/// inside: give it [insideSea] as its initial centre.
 final seaConstraint = CameraConstraint.containCenter(bounds: seaRegion);
+
+/// How far out every map can zoom: about the width of Southeast Asia on a
+/// phone, never the whole world.
+const seaMinZoom = 3.5;
 
 /// [point], or the nearest spot to it inside Southeast Asia.
 LatLng insideSea(LatLng point) => LatLng(
@@ -33,6 +39,10 @@ abstract final class MapLook {
   static const _key = 'map.satellite';
 
   static final satellite = ValueNotifier<bool>(false);
+
+  /// True once OpenFreeMap couldn't be reached and the backup map is
+  /// showing instead, so the credit names the right source.
+  static final usingBackup = ValueNotifier<bool>(false);
 
   static Future<void> restore() async {
     try {
@@ -54,42 +64,107 @@ abstract final class MapLook {
   }
 }
 
-/// Quiet, already-styled map tiles from MapTiler (a light style by day, a
-/// dark one by night) so lime pins stand out — or satellite photos, when
-/// [MapLook.satellite] is on. They need no colour filter, which keeps
-/// panning and zooming smooth; sharp tiles load on high-density screens.
-/// The key lives in lib/data/map_config.dart.
+/// OpenFreeMap's styles, each read once per run. A failed read is
+/// forgotten, so the next map tries again.
+abstract final class _Styles {
+  static final _reads = <bool, Future<Style>>{};
+
+  static Future<Style> of({required bool dark}) => _reads[dark] ??= _read(dark);
+
+  static Future<Style> _read(bool dark) async {
+    try {
+      final style = await StyleReader(
+        uri: MapConfig.styleUrl(dark: dark),
+        httpHeaders: const {'User-Agent': 'Odyssey (com.kayeen.odyssey)'},
+      ).read();
+      MapLook.usingBackup.value = false;
+      // Both styles arrive without a name, and the renderer files drawn
+      // tiles by name: name them, so light and dark tiles never mix.
+      return Style(
+        theme: style.theme.copyWith(
+          id: dark ? 'openfreemap-dark' : 'openfreemap-positron',
+        ),
+        providers: style.providers,
+        sprites: style.sprites,
+      );
+    } on Object catch (e) {
+      debugPrint('OpenFreeMap style unavailable: $e');
+      _reads.remove(dark);
+      MapLook.usingBackup.value = true;
+      rethrow;
+    }
+  }
+}
+
+/// The map underneath every pin: OpenFreeMap's quiet style (light by day,
+/// dark by night) so lime pins stand out, or satellite photos when
+/// [MapLook.satellite] is on. The drawn map is turned into images as it
+/// loads, so panning and zooming stay smooth.
 class PosterTiles extends StatelessWidget {
   const PosterTiles({super.key});
 
   @override
   Widget build(BuildContext context) {
-    if (!MapConfig.hasKey) return const _MapUnavailable();
     return ValueListenableBuilder(
       valueListenable: MapLook.satellite,
       builder: (context, satellite, _) => Stack(
         fit: StackFit.expand,
         children: [
-          // Fills the edges past Southeast Asia, where no tiles load.
+          // Shows for the moment before the first tiles arrive.
           ColoredBox(color: satellite ? _satelliteSea : mapWater),
-          TileLayer(
-            // A fresh layer per look, so old tiles never linger.
-            key: ValueKey(satellite),
-            urlTemplate: MapConfig.tileUrl(
-              dark: AppColors.isDark,
-              satellite: satellite,
-            ),
-            retinaMode: RetinaMode.isHighDensity(context),
-            userAgentPackageName: 'com.kayeen.odyssey',
-            maxNativeZoom: 20,
-            // Only Southeast Asia's tiles: nothing outside it is ever fetched.
-            tileBounds: seaRegion,
-            // Maps can be built while hidden in a tab; faded-in tiles that
-            // load then never finish fading, so show them as they arrive.
-            tileDisplay: const TileDisplay.instantaneous(),
-          ),
+          if (satellite)
+            _rasterLayer(context, MapConfig.satelliteUrl, 'satellite')
+          else
+            _StreetMap(dark: AppColors.isDark),
         ],
       ),
+    );
+  }
+}
+
+/// Big 512px tiles from MapTiler: a quarter of the requests of small ones.
+Widget _rasterLayer(BuildContext context, String url, String name) => TileLayer(
+  // A fresh layer per look, so old tiles never linger.
+  key: ValueKey(name),
+  urlTemplate: url,
+  tileDimension: 512,
+  zoomOffset: -1,
+  retinaMode: RetinaMode.isHighDensity(context),
+  userAgentPackageName: 'com.kayeen.odyssey',
+  maxNativeZoom: 20,
+  // Maps can be built while hidden in a tab; faded-in tiles that load
+  // then never finish fading, so show them as they arrive.
+  tileDisplay: const TileDisplay.instantaneous(),
+);
+
+class _StreetMap extends StatelessWidget {
+  const _StreetMap({required this.dark});
+
+  final bool dark;
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Style>(
+      future: _Styles.of(dark: dark),
+      builder: (context, read) {
+        if (read.hasError) {
+          // OpenFreeMap is down or unreachable: keep the map working.
+          return _rasterLayer(
+            context,
+            MapConfig.backupUrl(dark: dark),
+            'backup-$dark',
+          );
+        }
+        final style = read.data;
+        if (style == null) return const SizedBox.shrink();
+        return VectorTileLayer(
+          key: ValueKey('street-$dark'),
+          theme: style.theme,
+          sprites: style.sprites,
+          tileProviders: style.providers,
+          layerMode: VectorTileLayerMode.raster,
+        );
+      },
     );
   }
 }
@@ -97,52 +172,77 @@ class PosterTiles extends StatelessWidget {
 /// The deep blue of open sea in the satellite photos.
 const _satelliteSea = Color(0xFF0A1621);
 
-/// Shown in place of the map when the app was built without a map key.
-class _MapUnavailable extends StatelessWidget {
-  const _MapUnavailable();
-
-  @override
-  Widget build(BuildContext context) {
-    return Center(
-      child: Container(
-        margin: const EdgeInsets.all(24),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-        decoration: BoxDecoration(
-          color: AppColors.surface,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Text(
-          'The map isn\'t available in this version yet. Your pins are '
-          'still saved.',
-          textAlign: TextAlign.center,
-          style: OdysseyType.sans(13, color: AppColors.body),
-        ),
-      ),
-    );
-  }
-}
-
-/// The sea colour of the map tiles: the background before they load, and
-/// past the edges of Southeast Asia, so the region blends into open sea.
+/// The colour of the sea in the map's style: the background for the moment
+/// before tiles load.
 Color get mapWater =>
-    AppColors.isDark ? const Color(0xFF141414) : const Color(0xFFD1E6E9);
+    AppColors.isDark ? const Color(0xFF1B1B1D) : const Color(0xFFC2C8CA);
 
-/// The attribution MapTiler and OpenStreetMap ask for.
-class MapCredit extends StatelessWidget {
+/// The credit the map's sources ask for, folded into a small "i" button in
+/// a corner so it never covers the map. Tap it to read the credit.
+class MapCredit extends StatefulWidget {
   const MapCredit({super.key});
 
   @override
+  State<MapCredit> createState() => _MapCreditState();
+}
+
+class _MapCreditState extends State<MapCredit> {
+  bool _open = false;
+
+  @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: AppColors.card.withValues(alpha: 0.9),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        MapConfig.attribution,
-        style: OdysseyType.sans(11, color: AppColors.body),
-      ),
+    return ListenableBuilder(
+      listenable: Listenable.merge([MapLook.satellite, MapLook.usingBackup]),
+      builder: (context, _) {
+        final text = MapLook.satellite.value || MapLook.usingBackup.value
+            ? MapConfig.maptilerCredit
+            : MapConfig.openFreeMapCredit;
+        return Semantics(
+          button: true,
+          expanded: _open,
+          label: _open ? 'Map credit: $text' : 'Map credit',
+          excludeSemantics: true,
+          child: Material(
+            color: AppColors.card.withValues(alpha: 0.94),
+            shape: StadiumBorder(side: BorderSide(color: AppColors.line)),
+            elevation: 1,
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: () => setState(() => _open = !_open),
+              child: AnimatedSize(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                alignment: Alignment.centerLeft,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(5, 5, _open ? 12 : 5, 5),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _open
+                            ? Icons.close_rounded
+                            : Icons.info_outline_rounded,
+                        size: 18,
+                        color: AppColors.ink,
+                      ),
+                      if (_open) ...[
+                        const SizedBox(width: 6),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 230),
+                          child: Text(
+                            text,
+                            style: OdysseyType.sans(11, color: AppColors.body),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
@@ -241,11 +341,11 @@ class MapZoomControls extends StatelessWidget {
         const SizedBox(height: 4),
         button(Icons.add, 'Zoom in', () {
           final c = map.camera;
-          map.move(c.center, (c.zoom + 1).clamp(3, 17));
+          map.move(c.center, (c.zoom + 1).clamp(seaMinZoom, 17));
         }),
         button(Icons.remove, 'Zoom out', () {
           final c = map.camera;
-          map.move(c.center, (c.zoom - 1).clamp(3, 17));
+          map.move(c.center, (c.zoom - 1).clamp(seaMinZoom, 17));
         }),
         button(Icons.center_focus_strong_outlined, 'Show everything', onFit),
       ],
