@@ -737,16 +737,11 @@ class _DayCard extends StatelessWidget {
                           minimumSize: const Size(48, 48),
                         ),
                       )
-                    : FilledButton.icon(
+                    : AppButton(
+                        label: 'Write up Day ${index + 1}',
+                        icon: Icons.edit_note_rounded,
                         onPressed: () =>
                             documentPlanDay(context, plan.id, index),
-                        icon: const Icon(Icons.edit_note_rounded),
-                        label: Text('Write up Day ${index + 1}'),
-                        style: FilledButton.styleFrom(
-                          backgroundColor: AppColors.inkCard,
-                          minimumSize: const Size.fromHeight(48),
-                          shape: const StadiumBorder(),
-                        ),
                       ),
               )
             else if (editable && !day.documented)

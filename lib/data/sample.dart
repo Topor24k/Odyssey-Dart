@@ -889,6 +889,13 @@ abstract final class Sample {
         at: ago(hours: 2),
       ),
       Comment(
+        id: 'c1r1',
+        authorId: 'p-mai',
+        text: "Good to know. I'll go back for it in March.",
+        at: ago(hours: 2).add(const Duration(minutes: 20)),
+        parentId: 'c1',
+      ),
+      Comment(
         id: 'c2',
         authorId: 'p-lea',
         text: 'Saving this for my loop next month.',
@@ -910,6 +917,22 @@ abstract final class Sample {
         text: 'Hoa is a legend. Did she sing?',
         at: ago(days: 10),
       ),
+      Comment(
+        id: 'c4r1',
+        authorId: 'me',
+        text: 'All the way back to the pier.',
+        at: ago(days: 9),
+        parentId: 'c4',
+      ),
     ],
+  };
+
+  /// Everyone else's reactions to comments.
+  static const commentReactions = <String, Map<Reaction, int>>{
+    'c1': {Reaction.love: 4, Reaction.inspired: 1},
+    'c1r1': {Reaction.love: 2},
+    'c2': {Reaction.wantToGo: 3},
+    'c3': {Reaction.love: 6},
+    'c4': {Reaction.love: 2, Reaction.wow: 1},
   };
 }

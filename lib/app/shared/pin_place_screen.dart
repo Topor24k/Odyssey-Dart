@@ -6,6 +6,7 @@ import 'package:latlong2/latlong.dart' hide Path;
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/map_bits.dart';
+import '../../widgets/ui.dart';
 
 /// Where something happened: a point on the map and what you call it.
 class PinnedPlace {
@@ -221,30 +222,16 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
                     onChanged: (_) => setState(() {}),
                   ),
                   const SizedBox(height: 12),
-                  FilledButton(
-                    style: FilledButton.styleFrom(
-                      backgroundColor: AppColors.inkCard,
-                      disabledBackgroundColor: AppColors.tile,
-                      minimumSize: const Size.fromHeight(52),
-                      shape: const StadiumBorder(),
-                    ),
+                  AppButton(
+                    label: widget.action,
+                    disabledLabel: _point == null
+                        ? 'Drop a pin to continue'
+                        : 'Name the place to continue',
                     onPressed: _ready
                         ? () =>
                               Navigator.of(context)
                                   .pop(PinnedPlace(_point!, _name.text.trim()))
                         : null,
-                    child: Text(
-                      _ready
-                          ? widget.action
-                          : (_point == null
-                                ? 'Drop a pin to continue'
-                                : 'Name the place to continue'),
-                      style: OdysseyType.sans(
-                        15,
-                        color: _ready ? Colors.white : AppColors.muted,
-                        weight: FontWeight.w600,
-                      ),
-                    ),
                   ),
                 ],
               ),

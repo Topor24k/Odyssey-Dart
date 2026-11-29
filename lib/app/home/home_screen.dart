@@ -739,12 +739,6 @@ class _QuickActions extends StatelessWidget {
                   'Choose which nudges you get',
                   () => showReminderSettings(context),
                 ),
-                row(
-                  Icons.photo_camera_outlined,
-                  'Photo credits',
-                  'Who took the photos in the app',
-                  () => openPhotoCredits(context),
-                ),
               ],
             ),
           ),

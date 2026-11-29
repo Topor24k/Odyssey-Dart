@@ -344,24 +344,76 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Map<Reaction, int> reactionCounts(String postId) {
-    final counts = {...?Sample.reactions[postId]};
-    final mine = _myReactions[postId];
-    if (mine != null) counts[mine] = (counts[mine] ?? 0) + 1;
+  Map<Reaction, int> reactionCounts(String postId) =>
+      _withMine(Sample.reactions[postId], _myReactions[postId]);
+
+  int totalReactions(String postId) => _sum(reactionCounts(postId));
+
+  static Map<Reaction, int> _withMine(Map<Reaction, int>? base, Reaction? r) {
+    final counts = {...?base};
+    if (r != null) counts[r] = (counts[r] ?? 0) + 1;
     return counts;
   }
 
-  int totalReactions(String postId) =>
-      reactionCounts(postId).values.fold(0, (a, b) => a + b);
+  static int _sum(Map<Reaction, int> counts) =>
+      counts.values.fold(0, (a, b) => a + b);
 
+  /// Every comment on a post, replies included, oldest first.
   List<Comment> comments(String postId) => _comments[postId] ?? const [];
 
-  void addComment(String postId, String text) {
-    (_comments[postId] ??= []).add(
-      Comment(id: newId('c'), authorId: 'me', text: text, at: DateTime.now()),
+  /// The comments that start a thread, oldest first.
+  List<Comment> threads(String postId) => [
+    for (final c in comments(postId))
+      if (!c.isReply) c,
+  ];
+
+  /// The replies under [commentId], oldest first.
+  List<Comment> replies(String postId, String commentId) => [
+    for (final c in comments(postId))
+      if (c.parentId == commentId) c,
+  ];
+
+  /// Adds your comment. Pass [replyTo] to answer a comment: the reply joins
+  /// that comment's thread, even when answering a reply.
+  Comment addComment(String postId, String text, {String? replyTo}) {
+    final list = _comments[postId] ??= [];
+    String? parentId;
+    if (replyTo != null) {
+      final target = list.firstWhere((c) => c.id == replyTo);
+      parentId = target.parentId ?? target.id;
+    }
+    final comment = Comment(
+      id: newId('c'),
+      authorId: 'me',
+      text: text,
+      at: DateTime.now(),
+      parentId: parentId,
     );
+    list.add(comment);
+    notifyListeners();
+    return comment;
+  }
+
+  final Map<String, Reaction> _myCommentReactions = {};
+
+  Reaction? commentReactionOf(String commentId) =>
+      _myCommentReactions[commentId];
+
+  /// Sets your reaction to a comment, or clears it with null.
+  void reactToComment(String commentId, Reaction? reaction) {
+    reaction == null
+        ? _myCommentReactions.remove(commentId)
+        : _myCommentReactions[commentId] = reaction;
     notifyListeners();
   }
+
+  Map<Reaction, int> commentReactionCounts(String commentId) => _withMine(
+    Sample.commentReactions[commentId],
+    _myCommentReactions[commentId],
+  );
+
+  int totalCommentReactions(String commentId) =>
+      _sum(commentReactionCounts(commentId));
 
   bool isSaved(String postId) => _saved.contains(postId);
 

@@ -6,7 +6,9 @@ import '../../data/models.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/map_bits.dart';
+import '../../widgets/motion.dart';
 import '../../widgets/photo.dart';
+import '../../widgets/ui.dart';
 import '../app_shell.dart';
 import '../routes.dart';
 import '../stories/story_editor.dart';
@@ -21,7 +23,7 @@ class MapScreen extends StatefulWidget {
 }
 
 class _MapScreenState extends State<MapScreen> {
-  static const _fitPadding = EdgeInsets.fromLTRB(32, 32, 72, 180);
+  static const _fitPadding = EdgeInsets.fromLTRB(32, 120, 88, 220);
 
   final _store = AppStore.instance;
   final _map = MapController();
@@ -124,27 +126,122 @@ class _MapScreenState extends State<MapScreen> {
         final selectedPlan = _mode == 1 && plans.isNotEmpty
             ? plans[index]
             : null;
-        return Column(
+        final top = MediaQuery.paddingOf(context).top;
+        // The cards sit just above the floating dock.
+        final cardBottom = navClearance(context) - 12;
+        return Stack(
           children: [
-            SafeArea(
-              bottom: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(20, 14, 16, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ScreenHeader(
-                      title: 'Map',
-                      subtitle: 'Stories and routes, where they happened.',
-                      trailing: RoundIconButton(
-                        icon: Icons.add_location_alt_outlined,
-                        tooltip: 'Write a story — start with a pin',
-                        dark: true,
-                        onTap: () => startStory(context),
+            FlutterMap(
+              mapController: _map,
+              options: MapOptions(
+                initialCameraFit: CameraFit.bounds(
+                  bounds: seaRegion,
+                  padding: _fitPadding,
+                ),
+                minZoom: 3,
+                maxZoom: 17,
+                backgroundColor: mapWater,
+                interactionOptions: const InteractionOptions(
+                  flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
+                ),
+              ),
+              children: [
+                const PosterTiles(),
+                if (selectedPlan != null)
+                  PolylineLayer(
+                    polylines: [
+                      Polyline(
+                        points: [for (final s in selectedPlan.stops) s.point],
+                        strokeWidth: 3.5,
+                        color: AppColors.ink,
                       ),
+                    ],
+                  ),
+                MarkerLayer(
+                  markers: _mode == 0
+                      ? [
+                          for (var i = 0; i < stories.length; i++)
+                            Marker(
+                              point: stories[i].point,
+                              width: 140,
+                              height: 64,
+                              alignment: const Alignment(0.62, -0.7),
+                              child: _PhotoPin(
+                                photo: stories[i].cover,
+                                label: stories[i].place.split(',').first,
+                                selected: i == index,
+                                mine: stories[i].writerIds.contains('me'),
+                                semantics: 'Story: ${stories[i].title}',
+                                onTap: () => _select(i, fromMap: true),
+                              ),
+                            ),
+                        ]
+                      : [
+                          if (selectedPlan != null)
+                            for (var i = 0; i < selectedPlan.stops.length; i++)
+                              Marker(
+                                point: selectedPlan.stops[i].point,
+                                width: 30,
+                                height: 30,
+                                child: StopPin(number: i + 1),
+                              ),
+                          for (var i = 0; i < plans.length; i++)
+                            if (i != index)
+                              Marker(
+                                point: plans[i].stops.first.point,
+                                width: 140,
+                                height: 64,
+                                alignment: const Alignment(0.62, -0.7),
+                                child: _PhotoPin(
+                                  photo: plans[i].cover,
+                                  label: plans[i].title,
+                                  selected: false,
+                                  mine: plans[i].authorId == 'me',
+                                  semantics: 'Plan: ${plans[i].title}',
+                                  onTap: () => _select(i, fromMap: true),
+                                ),
+                              ),
+                        ],
+                ),
+              ],
+            ),
+            // A soft wash behind the status bar, so its icons read
+            // over any part of the map.
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 0,
+              height: top + 32,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        AppColors.background.withValues(alpha: 0.75),
+                        AppColors.background.withValues(alpha: 0),
+                      ],
                     ),
-                    const SizedBox(height: 12),
-                    Segmented(
+                  ),
+                ),
+              ),
+            ),
+            // Filter: stories or plans.
+            Positioned(
+              left: 16,
+              top: top + 12,
+              child: Semantics(
+                container: true,
+                label: 'Show on the map',
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(
+                    shape: const StadiumBorder(),
+                    shadows: AppShadow.e1,
+                  ),
+                  child: SizedBox(
+                    width: 240,
+                    child: SegmentedControl(
                       options: [
                         'Stories · ${stories.length}',
                         'Plans · ${plans.length}',
@@ -152,164 +249,122 @@ class _MapScreenState extends State<MapScreen> {
                       selected: _mode,
                       onChanged: _setMode,
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
-            Expanded(
-              child: Stack(
+            // Pin a place, then the map controls under it.
+            Positioned(
+              right: 16,
+              top: top + 12,
+              child: Column(
                 children: [
-                  FlutterMap(
-                    mapController: _map,
-                    options: MapOptions(
-                      initialCameraFit: CameraFit.bounds(
-                        bounds: seaRegion,
-                        padding: _fitPadding,
-                      ),
-                      minZoom: 3,
-                      maxZoom: 17,
-                      backgroundColor: mapWater,
-                      interactionOptions: const InteractionOptions(
-                        flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
-                      ),
+                  _PinButton(onTap: () => startStory(context)),
+                  const SizedBox(height: 12),
+                  MapZoomControls(
+                    map: _map,
+                    onFit: () => _map.fitCamera(
+                      CameraFit.bounds(bounds: seaRegion, padding: _fitPadding),
                     ),
-                    children: [
-                      const PosterTiles(),
-                      if (selectedPlan != null)
-                        PolylineLayer(
-                          polylines: [
-                            Polyline(
-                              points: [
-                                for (final s in selectedPlan.stops) s.point,
-                              ],
-                              strokeWidth: 3.5,
-                              color: AppColors.ink,
-                            ),
-                          ],
-                        ),
-                      MarkerLayer(
-                        markers: _mode == 0
-                            ? [
-                                for (var i = 0; i < stories.length; i++)
-                                  Marker(
-                                    point: stories[i].point,
-                                    width: 140,
-                                    height: 64,
-                                    alignment: const Alignment(0.62, -0.7),
-                                    child: _PhotoPin(
-                                      photo: stories[i].cover,
-                                      label: stories[i].place.split(',').first,
-                                      selected: i == index,
-                                      mine: stories[i].writerIds.contains('me'),
-                                      semantics: 'Story: ${stories[i].title}',
-                                      onTap: () => _select(i, fromMap: true),
-                                    ),
-                                  ),
-                              ]
-                            : [
-                                if (selectedPlan != null)
-                                  for (
-                                    var i = 0;
-                                    i < selectedPlan.stops.length;
-                                    i++
-                                  )
-                                    Marker(
-                                      point: selectedPlan.stops[i].point,
-                                      width: 30,
-                                      height: 30,
-                                      child: StopPin(number: i + 1),
-                                    ),
-                                for (var i = 0; i < plans.length; i++)
-                                  if (i != index)
-                                    Marker(
-                                      point: plans[i].stops.first.point,
-                                      width: 140,
-                                      height: 64,
-                                      alignment: const Alignment(0.62, -0.7),
-                                      child: _PhotoPin(
-                                        photo: plans[i].cover,
-                                        label: plans[i].title,
-                                        selected: false,
-                                        mine: plans[i].authorId == 'me',
-                                        semantics: 'Plan: ${plans[i].title}',
-                                        onTap: () => _select(i, fromMap: true),
-                                      ),
-                                    ),
-                              ],
-                      ),
-                    ],
-                  ),
-                  Positioned(
-                    right: 12,
-                    top: 12,
-                    child: MapZoomControls(
-                      map: _map,
-                      onFit: () => _map.fitCamera(
-                        CameraFit.bounds(
-                          bounds: seaRegion,
-                          padding: _fitPadding,
-                        ),
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    left: 8,
-                    bottom: navClearance(context) + 40 + 100,
-                    child: const MapCredit(),
-                  ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: navClearance(context) + 40,
-                    height: 96,
-                    child: _count == 0
-                        ? Center(
-                            child: Text(
-                              _mode == 0
-                                  ? 'No stories yet.'
-                                  : 'No plans with stops yet.',
-                              style: OdysseyType.sans(15, color: AppColors.ink),
-                            ),
-                          )
-                        : PageView.builder(
-                            controller: _cards,
-                            itemCount: _count,
-                            onPageChanged: _select,
-                            itemBuilder: (context, i) => Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                              ),
-                              child: _mode == 0
-                                  ? _MapCard(
-                                      photo: stories[i].cover,
-                                      title: stories[i].title,
-                                      line:
-                                          '${stories[i].place} · '
-                                          '${_store.person(stories[i].authorId).firstName}',
-                                      kind: 'Story',
-                                      onTap: () =>
-                                          openStory(context, stories[i].id),
-                                    )
-                                  : _MapCard(
-                                      photo: plans[i].cover,
-                                      title: plans[i].title,
-                                      line:
-                                          '${plans[i].days.length} days · '
-                                          '${plans[i].stops.length} stops · '
-                                          '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
-                                      kind: 'Plan',
-                                      onTap: () =>
-                                          openPlan(context, plans[i].id),
-                                    ),
-                            ),
-                          ),
                   ),
                 ],
               ),
             ),
+            Positioned(
+              left: 16,
+              bottom: cardBottom + 96 + 8,
+              child: const MapCredit(),
+            ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: cardBottom,
+              height: 96,
+              child: _count == 0
+                  ? Center(
+                      child: Text(
+                        _mode == 0
+                            ? 'No stories yet.'
+                            : 'No plans with stops yet.',
+                        style: OdysseyType.sans(15, color: AppColors.ink),
+                      ),
+                    )
+                  : PageView.builder(
+                      controller: _cards,
+                      itemCount: _count,
+                      onPageChanged: _select,
+                      itemBuilder: (context, i) => Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: _mode == 0
+                            ? _MapCard(
+                                photo: stories[i].cover,
+                                title: stories[i].title,
+                                line:
+                                    '${stories[i].place} · '
+                                    '${_store.person(stories[i].authorId).firstName}',
+                                kind: 'Story',
+                                onTap: () => openStory(context, stories[i].id),
+                              )
+                            : _MapCard(
+                                photo: plans[i].cover,
+                                title: plans[i].title,
+                                line:
+                                    '${plans[i].days.length} days · '
+                                    '${plans[i].stops.length} stops · '
+                                    '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
+                                kind: 'Plan',
+                                onTap: () => openPlan(context, plans[i].id),
+                              ),
+                      ),
+                    ),
+            ),
           ],
         );
       },
+    );
+  }
+}
+
+/// The lime "pin a place" button: the start of every story.
+class _PinButton extends StatelessWidget {
+  const _PinButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: 'Pin a place and write about it',
+      child: Semantics(
+        button: true,
+        label: 'Pin a place and write a story',
+        excludeSemantics: true,
+        child: Press(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: AppShadow.e1,
+            ),
+            child: Material(
+              color: AppColors.accent,
+              shape: const CircleBorder(),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: onTap,
+                child: SizedBox(
+                  width: 56,
+                  height: 56,
+                  child: Icon(
+                    Icons.add_location_alt_rounded,
+                    color: AppColors.onAccent,
+                    size: 26,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -398,9 +453,11 @@ class _PhotoPin extends StatelessWidget {
                         color: AppColors.ink,
                         weight: FontWeight.w700,
                       ).copyWith(
-                        shadows: const [
-                          Shadow(color: Colors.white, blurRadius: 4),
-                          Shadow(color: Colors.white, blurRadius: 8),
+                        // A halo in the page colour keeps the name
+                        // readable over any tile, light or dark.
+                        shadows: [
+                          Shadow(color: AppColors.background, blurRadius: 4),
+                          Shadow(color: AppColors.background, blurRadius: 8),
                         ],
                       ),
                 ),

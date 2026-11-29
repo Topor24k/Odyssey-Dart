@@ -931,13 +931,23 @@ class SwipeAction {
   final bool danger;
 }
 
-/// Swipe left to reveal actions; it snaps open or shut. The same actions
+/// Swipe left to reveal actions; it snaps open or shut. The actions only
+/// exist while the row is pulled open, in their own rounded panel, so
+/// nothing peeks out around the row's corners at rest. The same actions
 /// are offered to screen readers, so swiping is never the only way.
 class SwipeRow extends StatefulWidget {
-  const SwipeRow({super.key, required this.child, required this.actions});
+  const SwipeRow({
+    super.key,
+    required this.child,
+    required this.actions,
+    this.radius = AppRadius.card,
+  });
 
   final Widget child;
   final List<SwipeAction> actions;
+
+  /// Corner radius of the action panel; match the row's own.
+  final double radius;
 
   @override
   State<SwipeRow> createState() => _SwipeRowState();
@@ -946,8 +956,9 @@ class SwipeRow extends StatefulWidget {
 class _SwipeRowState extends State<SwipeRow>
     with SingleTickerProviderStateMixin {
   static const _actionWidth = 80.0;
+  static const _gap = 8.0;
   late final _c = AnimationController(vsync: this, duration: AppMotion.enter);
-  double get _open => _actionWidth * widget.actions.length;
+  double get _open => _actionWidth * widget.actions.length + _gap;
 
   @override
   void dispose() {
@@ -958,6 +969,42 @@ class _SwipeRowState extends State<SwipeRow>
   void _settle(double velocity) {
     final shouldOpen = velocity < -300 || (velocity <= 300 && _c.value > 0.4);
     _c.animateTo(shouldOpen ? 1 : 0, curve: AppMotion.ease);
+  }
+
+  Widget _action(SwipeAction a) {
+    final fg = a.danger ? Colors.white : AppColors.onInkCard;
+    return Material(
+      color: a.danger ? AppColors.danger : AppColors.inkCard,
+      child: InkWell(
+        onTap: () {
+          _c.animateTo(0, curve: AppMotion.ease);
+          a.onTap();
+        },
+        child: Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(a.icon, color: fg, size: 20),
+                  const SizedBox(height: 4),
+                  Text(
+                    a.label,
+                    style: OdysseyType.sans(
+                      12,
+                      color: fg,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -975,43 +1022,30 @@ class _SwipeRowState extends State<SwipeRow>
         child: Stack(
           children: [
             Positioned.fill(
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    for (final a in widget.actions)
-                      SizedBox(
-                        width: _actionWidth,
-                        child: Material(
-                          color: a.danger
-                              ? AppColors.danger
-                              : AppColors.inkCard,
-                          child: InkWell(
-                            onTap: () {
-                              _c.animateTo(0, curve: AppMotion.ease);
-                              a.onTap();
-                            },
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(a.icon, color: Colors.white, size: 20),
-                                const SizedBox(height: 4),
-                                Text(
-                                  a.label,
-                                  style: OdysseyType.sans(
-                                    12,
-                                    color: Colors.white,
-                                    weight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
+              child: AnimatedBuilder(
+                animation: _c,
+                builder: (context, _) {
+                  final width = _c.value * _open - _gap;
+                  if (width <= 0) return const SizedBox.shrink();
+                  return Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(
+                      width: width,
+                      child: ExcludeSemantics(
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(widget.radius),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (final a in widget.actions)
+                                Expanded(child: _action(a)),
+                            ],
                           ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                  );
+                },
               ),
             ),
             AnimatedBuilder(

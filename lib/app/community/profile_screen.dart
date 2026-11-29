@@ -158,17 +158,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         ],
                       ),
                       _Group(
-                        title: 'About',
-                        rows: [
-                          _Row(
-                            icon: Icons.photo_camera_outlined,
-                            label: 'Photo credits',
-                            value: 'Wikimedia Commons',
-                            onTap: () => openPhotoCredits(context),
-                          ),
-                        ],
-                      ),
-                      _Group(
                         title: 'Account',
                         rows: [
                           _Row(

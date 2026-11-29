@@ -4,6 +4,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../theme/odyssey_theme.dart';
 import 'photo.dart';
+import 'ui.dart';
 
 /// Opens the phone's gallery for several photos. Empty if none were picked
 /// or the gallery could not be opened.
@@ -99,21 +100,10 @@ class _ChooserSheetState extends State<_ChooserSheet> {
                     ),
                   ),
                   if (widget.multiple)
-                    FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: AppColors.inkCard,
-                        disabledBackgroundColor: AppColors.line,
-                        shape: const StadiumBorder(),
-                      ),
+                    AppButton(
+                      label: n == 0 ? 'Done' : 'Done · $n',
+                      expand: false,
                       onPressed: () => Navigator.of(context).pop(_chosen),
-                      child: Text(
-                        n == 0 ? 'Done' : 'Done · $n',
-                        style: OdysseyType.sans(
-                          14,
-                          color: Colors.white,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
                     ),
                 ],
               ),

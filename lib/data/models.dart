@@ -381,16 +381,22 @@ enum Reaction {
   final IconData icon;
 }
 
+/// A comment on a post. Replies point at the comment that starts their
+/// thread with [parentId]; threads are one level deep.
 class Comment {
   const Comment({
     required this.id,
     required this.authorId,
     required this.text,
     required this.at,
+    this.parentId,
   });
 
   final String id;
   final String authorId;
   final String text;
   final DateTime at;
+  final String? parentId;
+
+  bool get isReply => parentId != null;
 }

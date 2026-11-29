@@ -32,7 +32,7 @@ class Photo {
 }
 
 /// The photos that ship with Odyssey, from Wikimedia Commons. Who took each
-/// one, and its licence, is in lib/data/photo_credits.dart.
+/// one, and its licence, is in assets/photos/CREDITS.md.
 abstract final class Photos {
   // Hà Giang
   static const haGiangPeak = Photo('hagiang_peak');

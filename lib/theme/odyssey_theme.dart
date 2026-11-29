@@ -394,6 +394,23 @@ ThemeData buildOdysseyTheme() {
       selectionHandleColor: p.foreground,
     ),
     focusColor: p.accent.withValues(alpha: 0.4),
+    // Plain buttons are ink, never lime: lime fails as text on light.
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(foregroundColor: p.foreground),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: p.foreground,
+        side: BorderSide(color: p.input),
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: p.accent,
+        foregroundColor: p.onAccent,
+      ),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(color: p.foreground),
     pageTransitionsTheme: PageTransitionsTheme(
       builders: {
         TargetPlatform.android: CupertinoPageTransitionsBuilder(),

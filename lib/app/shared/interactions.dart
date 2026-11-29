@@ -7,7 +7,9 @@ import '../../data/models.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/motion.dart';
+import '../../widgets/ui.dart';
 import '../routes.dart';
+import 'reaction_popup.dart';
 
 void toast(BuildContext context, String message, {SnackBarAction? action}) {
   ScaffoldMessenger.of(context)
@@ -36,16 +38,18 @@ class PostActions extends StatelessWidget {
         final copyable = post is TripPlan && post.authorId != 'me';
         return Row(
           children: [
-            _CountButton(
-              icon: mine?.icon ?? Icons.favorite_border_rounded,
-              color: AppColors.body,
-              label: mine?.label ?? 'React',
-              count: reactions,
-              semantics: mine == null
-                  ? 'React, $reactions reactions'
-                  : 'You reacted ${mine.label}. $reactions reactions',
-              popKey: mine,
-              onTap: () => showReactions(context, post.id),
+            Builder(
+              builder: (anchor) => _CountButton(
+                icon: mine?.icon ?? Icons.favorite_border_rounded,
+                color: AppColors.body,
+                label: mine?.label ?? 'React',
+                count: reactions,
+                semantics: mine == null
+                    ? 'React, $reactions reactions'
+                    : 'You reacted ${mine.label}. $reactions reactions',
+                popKey: mine,
+                onTap: () => showReactions(anchor, post.id),
+              ),
             ),
             _CountButton(
               icon: Icons.chat_bubble_outline_rounded,
@@ -186,133 +190,20 @@ class _IconAction extends StatelessWidget {
   }
 }
 
-/// Four labelled reactions to choose from; choosing yours again removes it.
-Future<void> showReactions(BuildContext context, String postId) {
+/// The floating reaction picker for a post, opened from [anchor] — the
+/// button that was tapped. Choosing yours again removes it.
+Future<void> showReactions(BuildContext anchor, String postId) {
   final store = AppStore.instance;
-  return showModalBottomSheet<void>(
-    context: context,
-    builder: (sheet) => ListenableBuilder(
-      listenable: store,
-      builder: (context, _) {
-        final mine = store.reactionOf(postId);
-        final counts = store.reactionCounts(postId);
-        return SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'React',
-                  style: OdysseyType.display(
-                    26,
-                    color: AppColors.ink,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 4),
-                Text(
-                  mine == null
-                      ? 'Let the writer know how it landed.'
-                      : 'Tap ${mine.label} again to remove it.',
-                  style: OdysseyType.sans(14, color: AppColors.muted),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    for (final r in Reaction.values)
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4),
-                          child: _ReactionChoice(
-                            reaction: r,
-                            count: counts[r] ?? 0,
-                            selected: r == mine,
-                            onTap: () {
-                              HapticFeedback.lightImpact();
-                              store.react(postId, r == mine ? null : r);
-                              Navigator.of(sheet).pop();
-                            },
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    ),
+  return showReactionPopup(
+    anchor,
+    current: store.reactionOf(postId),
+    counts: store.reactionCounts(postId),
+    onChanged: (r) => store.react(postId, r),
   );
 }
 
-class _ReactionChoice extends StatelessWidget {
-  const _ReactionChoice({
-    required this.reaction,
-    required this.count,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final Reaction reaction;
-  final int count;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      selected: selected,
-      label: '${reaction.label}, $count',
-      excludeSemantics: true,
-      child: Material(
-        color: selected ? AppColors.inkCard : AppColors.card,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-          side: BorderSide(color: selected ? AppColors.ink : AppColors.line),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(16),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 14),
-            child: Column(
-              children: [
-                Icon(
-                  reaction.icon,
-                  size: 26,
-                  color: selected ? Colors.white : AppColors.ink,
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  reaction.label,
-                  textAlign: TextAlign.center,
-                  style: OdysseyType.sans(
-                    12,
-                    color: selected ? Colors.white : AppColors.ink,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  '$count',
-                  style: OdysseyType.sans(
-                    12,
-                    color: selected ? Colors.white70 : AppColors.muted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// The comments on a post, with a box to add yours.
+/// The comments on a post, with a box to add yours. Each comment can be
+/// reacted to and replied to; replies sit indented under their thread.
 Future<void> showComments(BuildContext context, String postId) {
   return showModalBottomSheet<void>(
     context: context,
@@ -332,11 +223,16 @@ class _CommentsSheet extends StatefulWidget {
 
 class _CommentsSheetState extends State<_CommentsSheet> {
   final _text = TextEditingController();
+  final _focus = FocusNode();
   final _store = AppStore.instance;
+
+  /// The comment you're answering, if any.
+  Comment? _replyTo;
 
   @override
   void dispose() {
     _text.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -344,10 +240,32 @@ class _CommentsSheetState extends State<_CommentsSheet> {
     final text = _text.text.trim();
     if (text.isEmpty) return;
     HapticFeedback.lightImpact();
-    _store.addComment(widget.postId, text);
+    _store.addComment(widget.postId, text, replyTo: _replyTo?.id);
     _text.clear();
-    setState(() {});
+    setState(() => _replyTo = null);
   }
+
+  void _reply(Comment c) {
+    setState(() => _replyTo = c);
+    // Answering a reply: name who you're talking to, since the thread
+    // belongs to someone else.
+    if (c.isReply && c.authorId != 'me' && _text.text.isEmpty) {
+      _text.text = '@${_firstName(c.authorId)} ';
+      _text.selection = TextSelection.collapsed(offset: _text.text.length);
+    }
+    _focus.requestFocus();
+  }
+
+  void _cancelReply() {
+    final mention = _replyTo == null
+        ? ''
+        : '@${_firstName(_replyTo!.authorId)} ';
+    if (_text.text == mention) _text.clear();
+    setState(() => _replyTo = null);
+  }
+
+  String _firstName(String personId) =>
+      personId == 'me' ? 'you' : _store.person(personId).name.split(' ').first;
 
   @override
   Widget build(BuildContext context) {
@@ -361,7 +279,8 @@ class _CommentsSheetState extends State<_CommentsSheet> {
           child: ListenableBuilder(
             listenable: _store,
             builder: (context, _) {
-              final comments = _store.comments(widget.postId);
+              final total = _store.comments(widget.postId).length;
+              final threads = _store.threads(widget.postId);
               return Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -369,9 +288,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                     child: Text(
-                      comments.isEmpty
-                          ? 'Comments'
-                          : 'Comments · ${comments.length}',
+                      total == 0 ? 'Comments' : 'Comments · $total',
                       style: OdysseyType.display(
                         26,
                         color: AppColors.ink,
@@ -380,7 +297,7 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                     ),
                   ),
                   Flexible(
-                    child: comments.isEmpty
+                    child: threads.isEmpty
                         ? Padding(
                             padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
                             child: Text(
@@ -393,98 +310,112 @@ class _CommentsSheetState extends State<_CommentsSheet> {
                               ),
                             ),
                           )
-                        : ListView.separated(
+                        : ListView(
                             shrinkWrap: true,
-                            padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                            itemCount: comments.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 14),
-                            itemBuilder: (context, i) {
-                              final c = comments[i];
-                              final who = _store.person(c.authorId);
-                              return Row(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Avatar(who, size: 36),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          '${c.authorId == 'me' ? 'You' : who.name} · '
-                                          '${agoLabel(c.at)}',
-                                          style: OdysseyType.sans(
-                                            12.5,
-                                            color: AppColors.muted,
-                                            weight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        Text(
-                                          c.text,
-                                          style: OdysseyType.sans(
-                                            15,
-                                            color: AppColors.ink,
-                                            height: 1.45,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
+                            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+                            children: [
+                              for (final c in threads) ...[
+                                _CommentTile(
+                                  comment: c,
+                                  replying: _replyTo?.id == c.id,
+                                  onReply: () => _reply(c),
+                                ),
+                                for (final r in _store.replies(
+                                  widget.postId,
+                                  c.id,
+                                ))
+                                  _CommentTile(
+                                    comment: r,
+                                    replying: _replyTo?.id == r.id,
+                                    onReply: () => _reply(r),
                                   ),
-                                ],
-                              );
-                            },
+                              ],
+                            ],
                           ),
                   ),
                   Container(
-                    padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
                     decoration: BoxDecoration(
                       border: Border(top: BorderSide(color: AppColors.line)),
                     ),
-                    child: Row(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _text,
-                            minLines: 1,
-                            maxLines: 4,
-                            textCapitalization: TextCapitalization.sentences,
-                            onChanged: (_) => setState(() {}),
-                            onSubmitted: (_) => _send(),
-                            style: OdysseyType.sans(15, color: AppColors.ink),
-                            decoration: InputDecoration(
-                              hintText: 'Add a comment',
-                              hintStyle: OdysseyType.sans(
-                                15,
-                                color: AppColors.muted,
-                              ),
-                              filled: true,
-                              fillColor: AppColors.card,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 12,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(24),
-                                borderSide: BorderSide(color: AppColors.line),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(24),
-                                borderSide: BorderSide(color: AppColors.line),
-                              ),
-                            ),
-                          ),
+                        AnimatedSize(
+                          duration: AppMotion.enter,
+                          curve: AppMotion.ease,
+                          alignment: Alignment.topCenter,
+                          child: _replyTo == null
+                              ? const SizedBox(width: double.infinity)
+                              : _ReplyingTo(
+                                  name: _replyTo!.authorId == 'me'
+                                      ? 'yourself'
+                                      : _store.person(_replyTo!.authorId).name,
+                                  onCancel: _cancelReply,
+                                ),
                         ),
-                        IconButton(
-                          onPressed: _text.text.trim().isEmpty ? null : _send,
-                          tooltip: 'Send comment',
-                          icon: const Icon(Icons.send_rounded),
-                          color: AppColors.ink,
-                          constraints: const BoxConstraints(
-                            minWidth: 48,
-                            minHeight: 48,
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _text,
+                                  focusNode: _focus,
+                                  minLines: 1,
+                                  maxLines: 4,
+                                  textCapitalization:
+                                      TextCapitalization.sentences,
+                                  onChanged: (_) => setState(() {}),
+                                  onSubmitted: (_) => _send(),
+                                  style: OdysseyType.sans(
+                                    15,
+                                    color: AppColors.ink,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: _replyTo == null
+                                        ? 'Add a comment'
+                                        : 'Write a reply',
+                                    hintStyle: OdysseyType.sans(
+                                      15,
+                                      color: AppColors.muted,
+                                    ),
+                                    filled: true,
+                                    fillColor: AppColors.card,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 12,
+                                    ),
+                                    border: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                      borderSide: BorderSide(
+                                        color: AppColors.line,
+                                      ),
+                                    ),
+                                    enabledBorder: OutlineInputBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                      borderSide: BorderSide(
+                                        color: AppColors.line,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                onPressed: _text.text.trim().isEmpty
+                                    ? null
+                                    : _send,
+                                tooltip: _replyTo == null
+                                    ? 'Send comment'
+                                    : 'Send reply',
+                                icon: const Icon(Icons.send_rounded),
+                                color: AppColors.ink,
+                                constraints: const BoxConstraints(
+                                  minWidth: 48,
+                                  minHeight: 48,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
@@ -495,6 +426,269 @@ class _CommentsSheetState extends State<_CommentsSheet> {
             },
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// One comment: who and when, what they said, then React and Reply.
+class _CommentTile extends StatelessWidget {
+  const _CommentTile({
+    required this.comment,
+    required this.onReply,
+    this.replying = false,
+  });
+
+  final Comment comment;
+  final VoidCallback onReply;
+
+  /// Whether this is the comment being answered right now.
+  final bool replying;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = AppStore.instance;
+    final who = store.person(comment.authorId);
+    final mine = store.commentReactionOf(comment.id);
+    final counts = store.commentReactionCounts(comment.id);
+    final total = store.totalCommentReactions(comment.id);
+    final reply = comment.isReply;
+    return AnimatedContainer(
+      duration: AppMotion.enter,
+      curve: AppMotion.ease,
+      margin: EdgeInsets.only(left: reply ? 46 : 0, top: reply ? 2 : 10),
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+      decoration: BoxDecoration(
+        color: replying ? AppColors.surface2 : Colors.transparent,
+        borderRadius: BorderRadius.circular(AppRadius.input),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Avatar(who, size: reply ? 28 : 36),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${comment.authorId == 'me' ? 'You' : who.name} · '
+                  '${agoLabel(comment.at)}',
+                  style: OdysseyType.sans(
+                    13,
+                    color: AppColors.muted,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                _CommentText(comment.text),
+                Transform.translate(
+                  offset: const Offset(-10, 0),
+                  child: Row(
+                    children: [
+                      Builder(
+                        builder: (anchor) => _SmallAction(
+                          icon: mine?.icon ?? Icons.favorite_border_rounded,
+                          label: mine?.label ?? 'React',
+                          active: mine != null,
+                          semantics: mine == null
+                              ? 'React to ${who.name}\'s comment'
+                              : 'You reacted ${mine.label}. Change reaction',
+                          onTap: () => showReactionPopup(
+                            anchor,
+                            current: mine,
+                            counts: counts,
+                            onChanged: (r) =>
+                                store.reactToComment(comment.id, r),
+                          ),
+                        ),
+                      ),
+                      _SmallAction(
+                        icon: Icons.reply_rounded,
+                        label: 'Reply',
+                        semantics: comment.authorId == 'me'
+                            ? 'Reply to your comment'
+                            : 'Reply to ${who.name}',
+                        onTap: onReply,
+                      ),
+                      const Spacer(),
+                      if (total > 0)
+                        _ReactionTally(counts: counts, total: total),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Comment text, with a leading @mention picked out.
+class _CommentText extends StatelessWidget {
+  const _CommentText(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = OdysseyType.sans(15, color: AppColors.ink, height: 1.45);
+    final mention = RegExp(r'^@\S+').firstMatch(text);
+    if (mention == null) return Text(text, style: style);
+    return Text.rich(
+      TextSpan(
+        style: style,
+        children: [
+          TextSpan(
+            text: mention.group(0),
+            style: const TextStyle(fontWeight: FontWeight.w700),
+          ),
+          TextSpan(text: text.substring(mention.end)),
+        ],
+      ),
+    );
+  }
+}
+
+/// React and Reply under a comment: small, but a full 44px tall to tap.
+class _SmallAction extends StatelessWidget {
+  const _SmallAction({
+    required this.icon,
+    required this.label,
+    required this.semantics,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final String semantics;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? AppColors.onAccent : AppColors.body;
+    return Semantics(
+      button: true,
+      label: semantics,
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const StadiumBorder(),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 44, minWidth: 48),
+          child: Center(
+            widthFactor: 1,
+            child: AnimatedContainer(
+              duration: AppMotion.enter,
+              curve: AppMotion.ease,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: ShapeDecoration(
+                color: active ? AppColors.accent : Colors.transparent,
+                shape: const StadiumBorder(),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Pop(
+                    trigger: active ? label : null,
+                    child: Icon(icon, size: 16, color: color),
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    label,
+                    style: OdysseyType.sans(
+                      13,
+                      color: color,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The two most-used reactions on a comment, and how many in all.
+class _ReactionTally extends StatelessWidget {
+  const _ReactionTally({required this.counts, required this.total});
+
+  final Map<Reaction, int> counts;
+  final int total;
+
+  @override
+  Widget build(BuildContext context) {
+    final top =
+        (counts.entries.where((e) => e.value > 0).toList()
+              ..sort((a, b) => b.value.compareTo(a.value)))
+            .take(2)
+            .map((e) => e.key);
+    return Semantics(
+      label: '$total ${total == 1 ? 'reaction' : 'reactions'}',
+      excludeSemantics: true,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final r in top)
+            Padding(
+              padding: const EdgeInsets.only(right: 2),
+              child: Icon(r.icon, size: 14, color: AppColors.muted),
+            ),
+          const SizedBox(width: 2),
+          Text(
+            '$total',
+            style: OdysseyType.sans(
+              13,
+              color: AppColors.muted,
+              weight: FontWeight.w600,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Replying to Niran ×", above the comment box.
+class _ReplyingTo extends StatelessWidget {
+  const _ReplyingTo({required this.name, required this.onCancel});
+
+  final String name;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 8, 0),
+      child: Row(
+        children: [
+          Icon(Icons.reply_rounded, size: 16, color: AppColors.muted),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              'Replying to $name',
+              style: OdysseyType.sans(
+                13,
+                color: AppColors.muted,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ),
+          IconButton(
+            onPressed: onCancel,
+            tooltip: 'Cancel reply',
+            icon: const Icon(Icons.close_rounded, size: 18),
+            color: AppColors.muted,
+            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+          ),
+        ],
       ),
     );
   }
@@ -590,21 +784,11 @@ Future<List<String>?> pickFriends(
                   ),
                 ),
               const SizedBox(height: 8),
-              FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.inkCard,
-                  minimumSize: const Size.fromHeight(52),
-                  shape: const StadiumBorder(),
-                ),
+              AppButton(
+                label: chosen.isEmpty
+                    ? 'Done'
+                    : 'Done · ${chosen.length} chosen',
                 onPressed: () => Navigator.of(sheet).pop(chosen.toList()),
-                child: Text(
-                  chosen.isEmpty ? 'Done' : 'Done · ${chosen.length} chosen',
-                  style: OdysseyType.sans(
-                    15,
-                    color: Colors.white,
-                    weight: FontWeight.w600,
-                  ),
-                ),
               ),
             ],
           ),

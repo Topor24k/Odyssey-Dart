@@ -6,7 +6,6 @@ import 'package:odyssey/auth/validators.dart';
 import 'package:odyssey/data/app_store.dart';
 import 'package:odyssey/data/intro_prefs.dart';
 import 'package:odyssey/data/models.dart';
-import 'package:odyssey/data/photo_credits.dart';
 import 'package:odyssey/data/sample.dart';
 import 'package:odyssey/theme/odyssey_theme.dart';
 import 'package:odyssey/widgets/kit.dart';
@@ -99,14 +98,14 @@ void main() {
         for (final s in Sample.stories) ...s.photos,
         for (final p in Sample.plans) ...[p.cover, ...p.photos],
       };
-      final credited = {for (final c in photoCredits) c.photo};
+      final credits = File('assets/photos/CREDITS.md').readAsStringSync();
       for (final photo in used) {
         expect(
           File('assets/photos/${photo.name}.jpg').existsSync(),
           isTrue,
           reason: photo.name,
         );
-        expect(credited, contains(photo.name));
+        expect(credits, contains('`${photo.name}.jpg`'));
       }
     });
   });
@@ -318,6 +317,36 @@ void main() {
       expect(store.comments('s-pakbeng').last.text, 'Beautiful.');
       store.toggleSave('s-pakbeng');
       expect(store.isSaved('s-pakbeng'), isTrue);
+    });
+
+    test('replies join the thread, even when answering a reply', () {
+      final threads = store.threads('s-mapileng').length;
+      final reply = store.addComment('s-mapileng', 'Me too!', replyTo: 'c1');
+      expect(reply.parentId, 'c1');
+      // Answering a reply stays in the same thread, one level deep.
+      final nested = store.addComment(
+        's-mapileng',
+        '@Mai good luck',
+        replyTo: 'c1r1',
+      );
+      expect(nested.parentId, 'c1');
+      expect(store.threads('s-mapileng').length, threads);
+      expect(
+        store.replies('s-mapileng', 'c1').map((c) => c.id),
+        containsAll(['c1r1', reply.id, nested.id]),
+      );
+    });
+
+    test('comments take one reaction each, which can be changed', () {
+      final before = store.totalCommentReactions('c2');
+      store.reactToComment('c2', Reaction.love);
+      expect(store.commentReactionOf('c2'), Reaction.love);
+      expect(store.totalCommentReactions('c2'), before + 1);
+      store.reactToComment('c2', Reaction.wow);
+      expect(store.totalCommentReactions('c2'), before + 1);
+      expect(store.commentReactionCounts('c2')[Reaction.wow], 1);
+      store.reactToComment('c2', null);
+      expect(store.totalCommentReactions('c2'), before);
     });
   });
 

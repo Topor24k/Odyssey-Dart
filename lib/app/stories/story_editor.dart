@@ -11,6 +11,7 @@ import '../../widgets/photo_tools.dart';
 import '../../widgets/rich_text.dart';
 import '../shared/interactions.dart';
 import '../shared/pin_place_screen.dart';
+import '../../widgets/ui.dart';
 
 /// Starts a new story the Odyssey way: pin where it happened first, then
 /// write.
@@ -400,22 +401,10 @@ class _StoryEditorState extends State<StoryEditor> {
               ),
             Padding(
               padding: const EdgeInsets.only(right: 12, left: 4),
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  backgroundColor: AppColors.inkCard,
-                  disabledBackgroundColor: AppColors.tile,
-                  minimumSize: const Size(48, 44),
-                  shape: const StadiumBorder(),
-                ),
+              child: AppButton(
+                label: published ? 'Update' : 'Publish',
+                expand: false,
                 onPressed: canPublish ? () => _save(publish: true) : null,
-                child: Text(
-                  published ? 'Update' : 'Publish',
-                  style: OdysseyType.sans(
-                    14,
-                    color: canPublish ? Colors.white : AppColors.muted,
-                    weight: FontWeight.w600,
-                  ),
-                ),
               ),
             ),
           ],

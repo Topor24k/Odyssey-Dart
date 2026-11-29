@@ -4,7 +4,6 @@ import '../data/models.dart';
 import '../widgets/motion.dart';
 import 'community/community_screen.dart';
 import 'community/profile_screen.dart';
-import 'credits_screen.dart';
 import 'insights/insights_screen.dart';
 import 'plans/plan_screen.dart';
 import 'plans/plans_screen.dart';
@@ -23,9 +22,6 @@ Future<void> openProfile(BuildContext context, Person person) =>
 
 Future<void> openCommunity(BuildContext context) =>
     Navigator.of(context).push(softRoute((_) => const CommunityScreen()));
-
-Future<void> openPhotoCredits(BuildContext context) =>
-    Navigator.of(context).push(softRoute((_) => const CreditsScreen()));
 
 /// Opens whatever a feed post is.
 Future<void> openPost(BuildContext context, Shareable post) => switch (post) {
