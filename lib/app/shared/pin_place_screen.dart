@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart' hide Path;
 
+import '../../data/place_search.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/map_bits.dart';
+import '../../widgets/place_search_bar.dart';
 import '../../widgets/ui.dart';
 
 /// Where something happened: a point on the map and what you call it.
@@ -82,6 +84,28 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
   void _drop(LatLng point) {
     HapticFeedback.mediumImpact();
     setState(() => _point = point);
+  }
+
+  /// A place picked in search: the pin drops on it, the map shows it up
+  /// close (or a whole island or city at once), and an empty name field
+  /// takes its name. The pin can still be moved by tapping the map.
+  void _found(PlaceResult place) {
+    _drop(place.point);
+    if (_name.text.trim().isEmpty) {
+      _name.text = place.name;
+      setState(() {});
+    }
+    if (place.isArea) {
+      _map.fitCamera(
+        CameraFit.bounds(
+          bounds: place.extent!,
+          padding: const EdgeInsets.fromLTRB(32, 150, 80, 32),
+          maxZoom: 16,
+        ),
+      );
+    } else {
+      _map.move(place.point, 16);
+    }
   }
 
   @override
@@ -172,9 +196,9 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
                   ],
                 ),
                 Positioned(
-                  left: 16,
-                  right: 76,
-                  top: 12,
+                  left: 12,
+                  right: 72,
+                  top: 12 + 56 + 10,
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 200),
                     child: _Hint(
@@ -200,6 +224,17 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
                   ),
                 ),
                 const Positioned(left: 8, bottom: 8, child: MapCredit()),
+                // Search, drawn last so its results cover the hint.
+                Positioned(
+                  left: 12,
+                  right: 72,
+                  top: 12,
+                  child: PlaceSearchBar(
+                    hint: 'Search, or tap the map',
+                    near: () => _map.camera.center,
+                    onSelected: _found,
+                  ),
+                ),
               ],
             ),
           ),

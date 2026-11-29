@@ -4,11 +4,13 @@ import 'package:flutter_map/flutter_map.dart';
 
 import '../../data/app_store.dart';
 import '../../data/models.dart';
+import '../../data/place_search.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/map_bits.dart';
 import '../../widgets/motion.dart';
 import '../../widgets/photo.dart';
+import '../../widgets/place_search_bar.dart';
 import '../../widgets/ui.dart';
 import '../app_shell.dart';
 import '../plans/plan_screen.dart' show showNewPlan;
@@ -28,12 +30,16 @@ class MapScreen extends StatefulWidget {
 class _MapScreenState extends State<MapScreen> {
   static const _fitPadding = EdgeInsets.fromLTRB(32, 120, 88, 220);
 
+  /// Room for the search bar and filters above a searched place.
+  static const _foundPadding = EdgeInsets.fromLTRB(40, 200, 96, 240);
+
   final _store = AppStore.instance;
   final _map = MapController();
   final _cards = PageController(viewportFraction: 0.86);
   int _mode = 0; // 0 stories, 1 plans
   int _who = 0; // 0 everyone, 1 friends, 2 yours
   int _index = 0;
+  PlaceResult? _found; // the place last picked in search
 
   @override
   void initState() {
@@ -133,6 +139,23 @@ class _MapScreenState extends State<MapScreen> {
     });
     if (_cards.hasClients) _cards.jumpToPage(0);
     if (_count > 0) _show(0);
+  }
+
+  /// Shows a searched place: a whole city or island fitted on screen, or a
+  /// close-up of one spot, with a pin on it.
+  void _showFound(PlaceResult place) {
+    setState(() => _found = place);
+    if (place.isArea) {
+      _map.fitCamera(
+        CameraFit.bounds(
+          bounds: place.extent!,
+          padding: _foundPadding,
+          maxZoom: 16,
+        ),
+      );
+    } else {
+      _map.move(place.point, place.zoom);
+    }
   }
 
   void _setWho(int who) {
@@ -235,6 +258,21 @@ class _MapScreenState extends State<MapScreen> {
                               ),
                         ],
                 ),
+                if (_found != null)
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: _found!.point,
+                        width: 220,
+                        height: 92,
+                        alignment: Alignment.topCenter,
+                        child: _FoundPin(
+                          key: ValueKey(_found),
+                          name: _found!.name,
+                        ),
+                      ),
+                    ],
+                  ),
               ],
             ),
             // A soft wash behind the status bar, so its icons read
@@ -259,10 +297,10 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
-            // Filters: stories or plans, then whose.
+            // Filters: stories or plans, then whose, under the search.
             Positioned(
               left: 16,
-              top: top + 12,
+              top: top + 12 + 56 + 10,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -307,6 +345,19 @@ class _MapScreenState extends State<MapScreen> {
                     ),
                   ),
                 ],
+              ),
+            ),
+            // Search, beside the pin button. Drawn last of the top row so
+            // its results cover the filters beneath.
+            Positioned(
+              left: 16,
+              right: 16 + 56 + 12,
+              top: top + 12,
+              child: PlaceSearchBar(
+                hint: 'Search a place',
+                near: () => _map.camera.center,
+                onSelected: _showFound,
+                onCleared: () => setState(() => _found = null),
               ),
             ),
             // The credit button sits just above the cards (or the empty
@@ -423,7 +474,7 @@ class _WhoChips extends StatelessWidget {
                           },
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
+                        horizontal: 10,
                         vertical: 8,
                       ),
                       child: Row(
@@ -436,7 +487,7 @@ class _WhoChips extends StatelessWidget {
                                 ? AppColors.background
                                 : AppColors.ink,
                           ),
-                          const SizedBox(width: 5),
+                          const SizedBox(width: 4),
                           Text(
                             _labels[i],
                             style: OdysseyType.sans(
@@ -455,6 +506,62 @@ class _WhoChips extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+}
+
+/// The pin on a place found by search, with its name above it.
+class _FoundPin extends StatelessWidget {
+  const _FoundPin({super.key, required this.name});
+
+  final String name;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'Search result: $name',
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 520),
+        curve: Curves.bounceOut,
+        builder: (context, t, child) =>
+            Transform.translate(offset: Offset(0, (1 - t) * -36), child: child),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 210),
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.foreground,
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: AppShadow.e1,
+                ),
+                child: Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: OdysseyType.sans(
+                    13,
+                    color: AppColors.background,
+                    weight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+            Icon(
+              Icons.location_on_rounded,
+              size: 44,
+              color: AppColors.foreground,
+              shadows: const [Shadow(color: Color(0x55000000), blurRadius: 6)],
+            ),
+          ],
+        ),
       ),
     );
   }

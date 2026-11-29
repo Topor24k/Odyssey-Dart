@@ -1,15 +1,20 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
+import 'package:latlong2/latlong.dart' show LatLng;
 import 'package:odyssey/auth/validators.dart';
 import 'package:odyssey/data/app_store.dart';
 import 'package:odyssey/data/intro_prefs.dart';
 import 'package:odyssey/data/models.dart';
 import 'package:odyssey/data/ph_places.dart';
 import 'package:odyssey/data/photo_safety.dart';
+import 'package:odyssey/data/place_search.dart';
 import 'package:odyssey/data/remote.dart';
 import 'package:odyssey/theme/odyssey_theme.dart';
 import 'package:odyssey/widgets/kit.dart';
@@ -23,6 +28,8 @@ void main() {
   SharedPreferences.setMockInitialValues({});
   // Tests never reach Supabase.
   AppStore.instance.remote = OfflineRemote();
+
+  placeSearchTests();
 
   group('Email', () {
     test('accepts well-formed addresses', () {
@@ -1094,4 +1101,214 @@ TripPlan trip(
   );
   store.restorePlan(p);
   return p;
+}
+
+/// A Photon answer shaped like the real one.
+String _photon(List<Map<String, Object?>> places) => jsonEncode({
+  'type': 'FeatureCollection',
+  'features': [
+    for (final p in places)
+      {
+        'type': 'Feature',
+        'geometry': {
+          'type': 'Point',
+          'coordinates': [p['lon'], p['lat']],
+        },
+        'properties': {
+          for (final e in p.entries)
+            if (e.key != 'lat' && e.key != 'lon') e.key: e.value,
+        },
+      },
+  ],
+});
+
+void placeSearchTests() {
+  group('Place search', () {
+    final answer = _photon([
+      {
+        'name': 'Kayangan Lake',
+        'osm_key': 'water',
+        'osm_value': 'lake',
+        'type': 'other',
+        'city': 'Coron',
+        'county': 'Palawan',
+        'country': 'Philippines',
+        'countrycode': 'PH',
+        'extent': [120.221, 11.956, 120.225, 11.951],
+        'lat': 11.9538,
+        'lon': 120.2231,
+      },
+      {
+        'name': 'Baguio Villa',
+        'osm_key': 'landuse',
+        'osm_value': 'residential',
+        'type': 'locality',
+        'country': 'China',
+        'countrycode': 'CN',
+        'lat': 22.2623,
+        'lon': 114.1337,
+      },
+      {
+        'name': 'SM Mall of Asia',
+        'osm_key': 'shop',
+        'osm_value': 'mall',
+        'type': 'house',
+        'city': 'Pasay',
+        'state': 'Metro Manila',
+        'country': 'Philippines',
+        'countrycode': 'PH',
+        'lat': 14.5352,
+        'lon': 120.9816,
+      },
+      {
+        'name': 'SM Mall of Asia',
+        'osm_key': 'highway',
+        'osm_value': 'bus_stop',
+        'type': 'house',
+        'city': 'Pasay',
+        'country': 'Philippines',
+        'countrycode': 'PH',
+        'lat': 14.5348,
+        'lon': 120.9835,
+      },
+      {
+        'name': 'Baguio',
+        'osm_key': 'place',
+        'osm_value': 'city',
+        'type': 'city',
+        'state': 'Cordillera Administrative Region',
+        'country': 'Philippines',
+        'countrycode': 'PH',
+        'extent': [120.54, 16.44, 120.64, 16.36],
+        'lat': 16.412,
+        'lon': 120.5934,
+      },
+      {'osm_key': 'place', 'countrycode': 'PH', 'lat': 10.0, 'lon': 123.0},
+    ]);
+
+    test('keeps Southeast Asia, drops repeats and nameless places', () {
+      final found = PlaceSearch.parse(answer);
+      expect(found.map((r) => r.name), [
+        'Kayangan Lake',
+        'SM Mall of Asia',
+        'Baguio',
+      ]);
+    });
+
+    test('reads where a place is, its kind and its area', () {
+      final found = PlaceSearch.parse(answer);
+      final lake = found[0];
+      expect(lake.detail, 'Coron, Palawan, Philippines');
+      expect(lake.kind, PlaceKind.water);
+      expect(lake.point.latitude, closeTo(11.9538, 1e-6));
+      expect(lake.extent!.north, closeTo(11.956, 1e-6));
+      expect(lake.extent!.west, closeTo(120.221, 1e-6));
+      expect(lake.isArea, isTrue);
+
+      final mall = found[1];
+      expect(mall.detail, 'Pasay, Metro Manila, Philippines');
+      expect(mall.kind, PlaceKind.spot);
+      expect(mall.isArea, isFalse);
+      expect(mall.zoom, 16);
+
+      final city = found[2];
+      expect(city.kind, PlaceKind.city);
+      expect(city.detail, 'Cordillera Administrative Region, Philippines');
+      expect(city.isArea, isTrue);
+    });
+
+    test('asks Southeast Asia and the Philippines, near the map', () async {
+      final asked = <Uri>[];
+      final before = PlaceSearch.client;
+      addTearDown(() => PlaceSearch.client = before);
+      PlaceSearch.client = MockClient((request) async {
+        asked.add(request.url);
+        return http.Response.bytes(utf8.encode(answer), 200);
+      });
+      final found = await PlaceSearch.find(
+        ' Baguio ',
+        near: const LatLng(16.4, 120.6),
+      );
+      expect(found.map((r) => r.name), [
+        'Kayangan Lake',
+        'SM Mall of Asia',
+        'Baguio',
+      ]);
+      expect(asked.map((u) => u.queryParameters['bbox']), {
+        '92,-11.5,141.1,28.6',
+        '116.9,4.5,126.7,21.2',
+      });
+      for (final u in asked) {
+        expect(u.host, 'photon.komoot.io');
+        expect(u.queryParameters['q'], 'Baguio');
+        expect(u.queryParameters['lat'], '16.4000');
+        expect(u.queryParameters['lon'], '120.6000');
+        expect(u.queryParameters['lang'], 'en');
+      }
+    });
+
+    test('notable Philippine places come first, others keep their place', () {
+      PlaceResult place(
+        String name,
+        String country,
+        PlaceKind kind,
+        double lat,
+      ) => PlaceResult(
+        name: name,
+        detail: '',
+        point: LatLng(lat, 120),
+        kind: kind,
+        country: country,
+      );
+      final villageId = place('Kayangan', 'ID', PlaceKind.neighbourhood, -8);
+      final lake = place('Kayangan Lake', 'PH', PlaceKind.water, 11.95);
+      final fuzzy = place('Kapangan', 'PH', PlaceKind.town, 16.6);
+      expect(PlaceSearch.rank('Kayangan', [villageId], [lake, fuzzy]), [
+        lake,
+        villageId,
+      ]);
+
+      // When Southeast Asia's answer already has the Philippines, its
+      // order stands: the barangay before schools named after it.
+      final lahug = place('Lahug', 'PH', PlaceKind.neighbourhood, 10.33);
+      final school = place('Lahug High School', 'PH', PlaceKind.spot, 10.32);
+      expect(PlaceSearch.rank('Lahug', [lahug, school], [school, lahug]), [
+        lahug,
+        school,
+      ]);
+
+      final baliId = place('Bali', 'ID', PlaceKind.province, -8.4);
+      final hamlet = place('Bali', 'PH', PlaceKind.neighbourhood, 10.5);
+      final food = place('Bali Grill', 'PH', PlaceKind.food, 14.5);
+      expect(PlaceSearch.rank('Bali', [baliId], [hamlet, food]), [
+        baliId,
+        hamlet,
+        food,
+      ]);
+    });
+
+    test('says when the search service fails', () async {
+      final before = PlaceSearch.client;
+      addTearDown(() => PlaceSearch.client = before);
+      PlaceSearch.client = MockClient(
+        (request) async => http.Response('busy', 503),
+      );
+      expect(
+        () => PlaceSearch.find('Siargao'),
+        throwsA(isA<PlaceSearchException>()),
+      );
+    });
+
+    test('waits for at least two letters', () async {
+      final before = PlaceSearch.client;
+      addTearDown(() => PlaceSearch.client = before);
+      var calls = 0;
+      PlaceSearch.client = MockClient((request) async {
+        calls++;
+        return http.Response('{}', 200);
+      });
+      expect(await PlaceSearch.find(' S '), isEmpty);
+      expect(calls, 0);
+    });
+  });
 }
