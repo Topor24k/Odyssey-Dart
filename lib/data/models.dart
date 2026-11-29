@@ -36,7 +36,7 @@ class Person {
   final String name;
   final String handle;
 
-  /// Where they're based, e.g. "Hà Nội, Vietnam". May be empty.
+  /// Where they're based, e.g. "Cebu City, Cebu". May be empty.
   final String base;
   final String bio;
 
@@ -467,4 +467,193 @@ class Comment {
   final String? parentId;
 
   bool get isReply => parentId != null;
+}
+
+// Address ────────────────────────────────────────────────────────────────
+
+/// Where you live, from the country down to the street. Only the city and
+/// province ([publicLabel]) appear on your profile; the rest stays private.
+@immutable
+class Address {
+  const Address({
+    this.country = 'Philippines',
+    this.region = '',
+    this.province = '',
+    this.city = '',
+    this.barangay = '',
+    this.street = '',
+  });
+
+  final String country;
+  final String region;
+  final String province;
+
+  /// City or municipality.
+  final String city;
+  final String barangay;
+
+  /// Street, purok, subdivision, lot and block.
+  final String street;
+
+  bool get inPhilippines => country == 'Philippines';
+
+  bool get isEmpty =>
+      region.isEmpty && province.isEmpty && city.isEmpty && street.isEmpty;
+
+  /// What others see: "City of Lipa, Batangas".
+  String get publicLabel {
+    final area = province.isNotEmpty
+        ? province
+        : (region.startsWith('NCR') ? 'Metro Manila' : region);
+    return [
+      city,
+      area,
+      if (!inPhilippines) country,
+    ].where((p) => p.isNotEmpty).join(', ');
+  }
+
+  /// Everything, for you: street to country.
+  String get fullLabel => [
+    street,
+    if (barangay.isNotEmpty) 'Brgy. $barangay',
+    city,
+    province,
+    if (inPhilippines && province.isEmpty) region,
+    country,
+  ].where((p) => p.isNotEmpty).join(', ');
+
+  Address copyWith({
+    String? country,
+    String? region,
+    String? province,
+    String? city,
+    String? barangay,
+    String? street,
+  }) => Address(
+    country: country ?? this.country,
+    region: region ?? this.region,
+    province: province ?? this.province,
+    city: city ?? this.city,
+    barangay: barangay ?? this.barangay,
+    street: street ?? this.street,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is Address &&
+      other.country == country &&
+      other.region == region &&
+      other.province == province &&
+      other.city == city &&
+      other.barangay == barangay &&
+      other.street == street;
+
+  @override
+  int get hashCode =>
+      Object.hash(country, region, province, city, barangay, street);
+}
+
+// Notifications ──────────────────────────────────────────────────────────
+
+/// What happened, for a notification.
+enum NotificationKind {
+  reaction,
+  comment,
+  reply,
+  commentReaction,
+  friendRequest,
+  friendAccepted,
+  coWriter,
+  companion,
+  scheduleInvite,
+  planCopied;
+
+  /// As stored in the database.
+  String get dbName => switch (this) {
+    commentReaction => 'comment_reaction',
+    friendRequest => 'friend_request',
+    friendAccepted => 'friend_accepted',
+    coWriter => 'co_writer',
+    scheduleInvite => 'schedule_invite',
+    planCopied => 'plan_copied',
+    _ => name,
+  };
+
+  static NotificationKind? fromDb(String value) {
+    for (final k in values) {
+      if (k.dbName == value) return k;
+    }
+    return null;
+  }
+}
+
+/// Something someone did that concerns you: a reaction, a comment, a
+/// friend request, being added to a story or plan.
+@immutable
+class AppNotification {
+  const AppNotification({
+    required this.id,
+    required this.kind,
+    required this.actorId,
+    required this.at,
+    this.postId,
+    this.commentId,
+    this.detail = '',
+    this.read = false,
+  });
+
+  final String id;
+  final NotificationKind kind;
+
+  /// Who did it.
+  final String actorId;
+  final DateTime at;
+
+  /// The story or plan it's about, if any.
+  final String? postId;
+  final String? commentId;
+
+  /// A reaction's name, the start of a comment, or a post's title.
+  final String detail;
+  final bool read;
+
+  AppNotification copyWith({bool? read}) => AppNotification(
+    id: id,
+    kind: kind,
+    actorId: actorId,
+    at: at,
+    postId: postId,
+    commentId: commentId,
+    detail: detail,
+    read: read ?? this.read,
+  );
+
+  /// The sentence after the person's name, e.g. "reacted Love to your story".
+  String describe() {
+    final quoted = detail.isEmpty ? '' : ': “$detail”';
+    return switch (kind) {
+      NotificationKind.reaction => 'reacted ${_reaction(detail)}to your post',
+      NotificationKind.comment => 'commented on your post$quoted',
+      NotificationKind.reply => 'replied to your comment$quoted',
+      NotificationKind.commentReaction =>
+        'reacted ${_reaction(detail)}to your comment',
+      NotificationKind.friendRequest => 'sent you a friend request',
+      NotificationKind.friendAccepted => 'accepted your friend request',
+      NotificationKind.coWriter =>
+        'added you as a co-writer${detail.isEmpty ? '' : ' on “$detail”'}',
+      NotificationKind.companion =>
+        'added you to a trip${detail.isEmpty ? '' : ': “$detail”'}',
+      NotificationKind.scheduleInvite =>
+        'invited you${detail.isEmpty ? '' : ' to “$detail”'}',
+      NotificationKind.planCopied =>
+        'copied your plan${detail.isEmpty ? '' : ' “$detail”'}',
+    };
+  }
+
+  static String _reaction(String name) {
+    for (final r in Reaction.values) {
+      if (r.name == name) return '${r.label} ';
+    }
+    return '';
+  }
 }

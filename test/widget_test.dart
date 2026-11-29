@@ -8,6 +8,7 @@ import 'package:odyssey/auth/validators.dart';
 import 'package:odyssey/data/app_store.dart';
 import 'package:odyssey/data/intro_prefs.dart';
 import 'package:odyssey/data/models.dart';
+import 'package:odyssey/data/ph_places.dart';
 import 'package:odyssey/data/photo_safety.dart';
 import 'package:odyssey/data/remote.dart';
 import 'package:odyssey/theme/odyssey_theme.dart';
@@ -648,6 +649,130 @@ void main() {
     });
   });
 
+  group('Addresses', () {
+    test('only city and province are public', () {
+      const a = Address(
+        region: 'CALABARZON (Region IV-A)',
+        province: 'Batangas',
+        city: 'City of Lipa',
+        barangay: 'San Isidro',
+        street: 'Purok 3, Lot 12 Block 5',
+      );
+      expect(a.publicLabel, 'City of Lipa, Batangas');
+      expect(a.fullLabel, contains('Purok 3'));
+      expect(a.fullLabel, contains('Brgy. San Isidro'));
+      expect(a.publicLabel, isNot(contains('Purok')));
+    });
+
+    test(
+      'the place list cascades region → province → city → barangay',
+      () async {
+        final ph = await PhPlaces.load();
+        expect(ph.regions, hasLength(17));
+        final calabarzon = ph.regions.firstWhere(
+          (r) => r.name.startsWith('CALABARZON'),
+        );
+        final batangas = ph
+            .provincesIn(calabarzon.code)
+            .firstWhere((p) => p.name == 'Batangas');
+        final lipa = ph
+            .citiesIn(regionCode: calabarzon.code, provinceCode: batangas.code)
+            .firstWhere((c) => c.name.contains('Lipa'));
+        expect(ph.barangaysIn(lipa.code), isNotEmpty);
+        // Metro Manila: no provinces, cities straight under the region.
+        final ncr = ph.regions.firstWhere((r) => r.name.startsWith('NCR'));
+        expect(ph.provincesIn(ncr.code), isEmpty);
+        expect(
+          ph.citiesIn(regionCode: ncr.code).map((c) => c.name),
+          contains('Quezon City'),
+        );
+      },
+    );
+
+    test('Metro Manila cities have no province', () {
+      const a = Address(
+        region: 'NCR (National Capital Region)',
+        city: 'Quezon City',
+      );
+      expect(a.publicLabel, 'Quezon City, Metro Manila');
+    });
+
+    test('outside the Philippines, the country shows', () {
+      const a = Address(
+        country: 'Canada',
+        province: 'Ontario',
+        city: 'Toronto',
+      );
+      expect(a.publicLabel, 'Toronto, Ontario, Canada');
+    });
+  });
+
+  group('Notifications', () {
+    final store = AppStore.instance;
+    late RecordingRemote remote;
+
+    setUp(() async {
+      remote = RecordingRemote();
+      store.remote = remote;
+      await store.load();
+    });
+
+    test('say what happened in plain words', () {
+      AppNotification n(NotificationKind k, [String d = '']) => AppNotification(
+        id: 'x',
+        kind: k,
+        actorId: 'p-hana',
+        at: DateTime(2026),
+        detail: d,
+      );
+      expect(
+        n(NotificationKind.reaction, 'love').describe(),
+        'reacted Love to your post',
+      );
+      expect(n(NotificationKind.reaction).describe(), 'reacted to your post');
+      expect(
+        n(NotificationKind.comment, 'Ganda!').describe(),
+        'commented on your post: “Ganda!”',
+      );
+      expect(
+        n(NotificationKind.friendRequest).describe(),
+        'sent you a friend request',
+      );
+      expect(
+        n(NotificationKind.planCopied, 'Bohol in 3 Days').describe(),
+        'copied your plan “Bohol in 3 Days”',
+      );
+    });
+
+    test('unread count, and opening the list marks them read', () async {
+      expect(store.unreadCount, 1);
+      store.markNotificationsRead();
+      expect(store.unreadCount, 0);
+      await store.flush();
+      expect(remote.safetyCalls, contains('read notifications'));
+    });
+
+    test('new ones arrive live and keep friendships in step', () async {
+      remote.push!(
+        AppNotification(
+          id: 'n-live',
+          kind: NotificationKind.friendRequest,
+          actorId: 'p-mai',
+          at: DateTime.now(),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(store.notifications.first.id, 'n-live');
+      expect(store.statusOf('p-mai'), FriendStatus.incoming);
+      expect(store.incoming.value?.id, 'n-live');
+    });
+
+    test('nothing from people you block', () async {
+      store.block('p-hana');
+      expect(store.notifications.where((n) => n.actorId == 'p-hana'), isEmpty);
+    });
+  });
+
   group('Reminders', () {
     final store = AppStore.instance;
 
@@ -812,6 +937,9 @@ class RecordingRemote extends OfflineRemote {
   final profiles = <Person>[];
   final safetyCalls = <String>[];
 
+  /// Delivers a notification as if it had just arrived.
+  void Function(AppNotification)? push;
+
   @override
   Future<Snapshot> load() async => Snapshot(
     me: _person('me', 'Wayfarer'),
@@ -827,6 +955,16 @@ class RecordingRemote extends OfflineRemote {
     reactions: const {
       'post-1': {'p-hana': Reaction.love},
     },
+    notifications: [
+      AppNotification(
+        id: 'n1',
+        kind: NotificationKind.reaction,
+        actorId: 'p-hana',
+        at: DateTime(2026, 1, 2),
+        postId: 'post-1',
+        detail: 'love',
+      ),
+    ],
     comments: {
       'post-1': [
         Comment(
@@ -887,6 +1025,14 @@ class RecordingRemote extends OfflineRemote {
       safetyCalls.add('report ${target.name} $id $reason');
   @override
   Future<void> deleteAccount() async => safetyCalls.add('delete account');
+  @override
+  Future<void> markNotificationsRead() async =>
+      safetyCalls.add('read notifications');
+  @override
+  void Function() watchNotifications(void Function(AppNotification) onNew) {
+    push = onNew;
+    return () => push = null;
+  }
 }
 
 /// Like being offline: every save fails.

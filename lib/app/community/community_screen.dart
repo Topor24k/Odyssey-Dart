@@ -102,7 +102,7 @@ class _CommunityScreenState extends State<CommunityScreen> {
                           const SizedBox(height: 18),
                           SoftField(
                             controller: _search,
-                            hint: 'Search by name, place or travel style',
+                            hint: 'Search e.g. Juan, Cebu or island hopper',
                             icon: Icons.search,
                             textCapitalization: TextCapitalization.none,
                             onChanged: (_) => setState(() {}),

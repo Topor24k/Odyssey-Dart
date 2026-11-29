@@ -122,6 +122,7 @@ class _SignUpFormState extends State<SignUpForm>
             step(
               LineField(
                 label: 'Your Name',
+                hint: 'e.g. Juan Dela Cruz',
                 controller: _name,
                 textCapitalization: TextCapitalization.words,
                 autofillHints: const [AutofillHints.name],
@@ -132,6 +133,7 @@ class _SignUpFormState extends State<SignUpForm>
             step(
               LineField(
                 label: 'Email',
+                hint: 'e.g. juan.delacruz@gmail.com',
                 controller: _email,
                 keyboardType: TextInputType.emailAddress,
                 autofillHints: const [AutofillHints.email],

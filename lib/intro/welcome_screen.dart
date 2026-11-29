@@ -561,7 +561,7 @@ class _MapScene extends StatelessWidget {
                   boxShadow: AppShadow.e2,
                 ),
                 child: ClipOval(
-                  child: PhotoImage(Photos.maPiLengRidge, width: 80),
+                  child: PhotoImage(Photos.kayanganLake, width: 80),
                 ),
               ),
               CustomPaint(
@@ -580,8 +580,8 @@ class _MapScene extends StatelessWidget {
           phase: 0.35,
           child: _Chip(
             leading: _limeDot(Icons.place_rounded),
-            label: 'Mã Pí Lèng Pass',
-            detail: 'Hà Giang, Vietnam',
+            label: 'Kayangan Lake',
+            detail: 'Coron, Palawan',
           ),
         ),
         s.piece(
@@ -723,7 +723,7 @@ class _ArticleScene extends StatelessWidget {
           depth: 0.2,
           order: 0,
           turn: -0.12,
-          child: _photo(Photos.hoiAnLanterns, 140, 190, radius: 22),
+          child: _photo(Photos.batadTerraces, 140, 190, radius: 22),
         ),
         s.piece(
           left: 104,
@@ -921,15 +921,15 @@ class _PlanScene extends StatelessWidget {
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      'Sat · Hà Nội',
+                      'Sat · Manila',
                       style: OdysseyType.sans(13, color: AppColors.muted),
                     ),
                   ],
                 ),
                 const SizedBox(height: 12),
-                stop(1, '8:00', 'Temple of Literature'),
-                stop(2, '12:30', 'Bún chả, Hàng Mành'),
-                stop(3, '19:00', 'Hoàn Kiếm Lake'),
+                stop(1, '8:00', 'Intramuros'),
+                stop(2, '12:30', 'Binondo food crawl'),
+                stop(3, '17:30', 'Manila Bay sunset'),
                 const SizedBox(height: 2),
                 Container(
                   padding: const EdgeInsets.symmetric(

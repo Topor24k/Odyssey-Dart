@@ -110,6 +110,7 @@ class _LoginFormState extends State<LoginForm>
             step(
               LineField(
                 label: 'Email',
+                hint: 'e.g. juan.delacruz@gmail.com',
                 controller: _email,
                 keyboardType: TextInputType.emailAddress,
                 autofillHints: const [AutofillHints.email],
@@ -261,6 +262,7 @@ class _ResetSheetState extends State<_ResetSheet> {
               const SizedBox(height: 12),
               LineField(
                 label: 'Email',
+                hint: 'e.g. juan.delacruz@gmail.com',
                 controller: _email,
                 keyboardType: TextInputType.emailAddress,
                 textInputAction: TextInputAction.send,

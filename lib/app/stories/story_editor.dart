@@ -430,7 +430,7 @@ class _StoryEditorState extends State<StoryEditor> {
                       weight: FontWeight.w600,
                       height: 1.15,
                     ),
-                    decoration: _bare('The Fog Does Not Lift at Mã Pí Lèng'),
+                    decoration: _bare('e.g. Sunrise Over the Chocolate Hills'),
                   ),
                   const SizedBox(height: 8),
                   _Label(

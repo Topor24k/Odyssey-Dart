@@ -9,8 +9,10 @@ import '../../data/models.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/photo.dart';
+import '../../widgets/photo_adjust.dart';
 import '../../widgets/ui.dart';
 import '../shared/interactions.dart';
+import 'address_screen.dart';
 
 /// Your profile: photo, cover, name, where you're based, how you travel and
 /// a line about you — plus your email and password. Saved to Supabase;
@@ -27,6 +29,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   late final Person _before = _store.me;
   late final _name = TextEditingController(text: _before.name);
   late final _location = TextEditingController(text: _before.base);
+
+  /// Your full address; only its city and province become public.
+  late Address _address = _store.myAddress;
   late final _style = TextEditingController(text: _before.style);
   late final _bio = TextEditingController(text: _before.bio);
   late Photo? _avatar = _before.avatar;
@@ -46,6 +51,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   bool get _dirty =>
       _name.text.trim() != _before.name ||
       _location.text.trim() != _before.base ||
+      _address != _store.myAddress ||
       _style.text.trim() != _before.style ||
       _bio.text.trim() != _before.bio ||
       _avatar != _before.avatar ||
@@ -73,6 +79,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       await _store.updateProfile(
         name: name,
         location: _location.text.trim(),
+        address: _address != _store.myAddress ? _address : null,
         style: _style.text.trim().isEmpty ? 'Wayfarer' : _style.text.trim(),
         bio: _bio.text.trim(),
         avatar: _avatar,
@@ -166,7 +173,15 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final photo = await _pick(
       choice == 'camera' ? ImageSource.camera : ImageSource.gallery,
     );
-    if (photo != null && mounted) setState(() => _avatar = photo);
+    if (photo == null || !mounted) return;
+    // Move and zoom it inside the circle before using it.
+    final adjusted = await adjustPhoto(
+      context,
+      photo,
+      circle: true,
+      outputWidth: 720,
+    );
+    if (adjusted != null && mounted) setState(() => _avatar = adjusted);
   }
 
   Future<void> _changeCover() async {
@@ -204,7 +219,18 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         ),
       ),
     );
-    if (picked != null && mounted) setState(() => _cover = picked);
+    if (picked == null || !mounted) return;
+    // A photo from the phone gets framed to the cover's shape first.
+    final framed = picked.isPicked
+        ? await adjustPhoto(
+            context,
+            picked,
+            circle: false,
+            aspect: 390 / 172,
+            outputWidth: 1600,
+          )
+        : picked;
+    if (framed != null && mounted) setState(() => _cover = framed);
   }
 
   Future<bool> _confirmDiscard() => confirmAction(
@@ -248,25 +274,30 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   SoftField(
                     controller: _name,
                     label: 'Name',
-                    hint: 'What friends call you',
+                    hint: 'e.g. Juan Dela Cruz',
                     textCapitalization: TextCapitalization.words,
                     errorText: _nameError,
                     onChanged: (_) => setState(() => _nameError = null),
                   ),
                   const SizedBox(height: AppSpace.m),
-                  SoftField(
-                    controller: _location,
-                    label: 'Location',
-                    hint: 'e.g. Manila, Philippines',
-                    icon: Icons.place_outlined,
-                    textCapitalization: TextCapitalization.words,
-                    onChanged: (_) => setState(() {}),
+                  _LocationField(
+                    address: _address,
+                    legacy: _location.text,
+                    onTap: () async {
+                      final picked = await pickAddress(context, _address);
+                      if (picked != null && mounted) {
+                        setState(() {
+                          _address = picked;
+                          _location.text = picked.publicLabel;
+                        });
+                      }
+                    },
                   ),
                   const SizedBox(height: AppSpace.m),
                   SoftField(
                     controller: _style,
                     label: 'How you travel',
-                    hint: 'e.g. Slow traveller, highland rider',
+                    hint: 'e.g. Island hopper, mountain hiker',
                     icon: Icons.explore_outlined,
                     onChanged: (_) => setState(() {}),
                   ),
@@ -274,7 +305,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                   SoftField(
                     controller: _bio,
                     label: 'About you',
-                    hint: 'A line or two for your profile',
+                    hint: 'e.g. Chasing sunsets from Batanes to Siargao.',
                     minLines: 3,
                     maxLines: 5,
                     onChanged: (_) => setState(() {}),
@@ -647,7 +678,7 @@ class _EmailSheetState extends State<_EmailSheet> {
         SoftField(
           controller: _email,
           label: 'New email',
-          hint: 'you@example.com',
+          hint: 'e.g. juan.delacruz@gmail.com',
           icon: Icons.mail_outline_rounded,
           textCapitalization: TextCapitalization.none,
         ),
@@ -772,6 +803,91 @@ class _PasswordSheetState extends State<_PasswordSheet> {
         busy: _busy,
         onSubmit: _submit,
       ),
+    );
+  }
+}
+
+/// The location row: your public city and province, with the private rest
+/// beneath. Opens the step-by-step picker.
+class _LocationField extends StatelessWidget {
+  const _LocationField({
+    required this.address,
+    required this.legacy,
+    required this.onTap,
+  });
+
+  final Address address;
+
+  /// A location typed before addresses were added, if any.
+  final String legacy;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final empty = address.isEmpty;
+    final title = empty
+        ? (legacy.isEmpty ? 'Add your location' : legacy)
+        : address.publicLabel;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(left: 4, bottom: 6),
+          child: Text(
+            'Location',
+            style: OdysseyType.sans(
+              13,
+              color: AppColors.muted,
+              weight: FontWeight.w600,
+            ),
+          ),
+        ),
+        Material(
+          color: AppColors.surface,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(AppRadius.input),
+            side: BorderSide(color: AppColors.input),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(AppRadius.input),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+              child: Row(
+                children: [
+                  Icon(Icons.place_outlined, color: AppColors.muted, size: 22),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: OdysseyType.sans(
+                            15,
+                            color: empty && legacy.isEmpty
+                                ? AppColors.muted
+                                : AppColors.foreground,
+                          ),
+                        ),
+                        Text(
+                          empty
+                              ? 'Region, province, city, barangay, street'
+                              : address.fullLabel,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: OdysseyType.sans(12, color: AppColors.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: AppColors.muted),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

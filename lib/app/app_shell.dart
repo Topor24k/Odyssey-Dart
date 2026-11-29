@@ -47,6 +47,7 @@ class _AppShellState extends State<AppShell>
     super.initState();
     _store.tab.addListener(_onTab);
     _store.problem.addListener(_onProblem);
+    _store.incoming.addListener(_onIncoming);
     WidgetsBinding.instance.addPostFrameCallback((_) => _onProblem());
   }
 
@@ -54,8 +55,30 @@ class _AppShellState extends State<AppShell>
   void dispose() {
     _store.tab.removeListener(_onTab);
     _store.problem.removeListener(_onProblem);
+    _store.incoming.removeListener(_onIncoming);
     _fan.dispose();
     super.dispose();
+  }
+
+  /// Announces a notification as it arrives: "Hana reacted Love…".
+  void _onIncoming() {
+    final n = _store.incoming.value;
+    if (n == null || !mounted) return;
+    _store.incoming.value = null;
+    HapticFeedback.lightImpact();
+    final who = _store.person(n.actorId);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            '${who.firstName} ${n.describe()}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
   }
 
   /// Says when something couldn't load or save.

@@ -66,6 +66,9 @@ class AppStore extends ChangeNotifier {
   /// shows it and clears it.
   final problem = ValueNotifier<String?>(null);
 
+  /// A notification that just arrived, for the app shell to announce.
+  final incoming = ValueNotifier<AppNotification?>(null);
+
   bool _loading = false;
   bool _loaded = false;
 
@@ -128,6 +131,12 @@ class AppStore extends ChangeNotifier {
       _blocked
         ..clear()
         ..addAll(s.blocked);
+      _address = s.address;
+      _notifications
+        ..clear()
+        ..addAll(s.notifications);
+      _stopWatching?.call();
+      _stopWatching = remote.watchNotifications(_onNotification);
       _loaded = true;
     } on Object catch (e) {
       _report(e, 'Couldn\'t load your journal. Pull down on Home to retry.');
@@ -155,6 +164,10 @@ class AppStore extends ChangeNotifier {
     _saved.clear();
     _blocked.clear();
     _dismissed.clear();
+    _notifications.clear();
+    _address = const Address();
+    _stopWatching?.call();
+    _stopWatching = null;
     tab.value = 0;
     notifyListeners();
   }
@@ -254,8 +267,10 @@ class AppStore extends ChangeNotifier {
     Photo? avatar,
     bool removeAvatar = false,
     Photo? cover,
+    Address? address,
   }) async {
     final before = _me ?? me;
+    if (address != null) location = address.publicLabel;
     var next = before.copyWith(
       name: name,
       base: location,
@@ -275,8 +290,17 @@ class AppStore extends ChangeNotifier {
     );
     await remote.saveProfile(next);
     _me = next;
+    if (address != null && address != _address) {
+      await remote.saveAddress(address);
+      _address = address;
+    }
     notifyListeners();
   }
+
+  Address _address = const Address();
+
+  /// Your full address — private to you.
+  Address get myAddress => _address;
 
   /// Travellers to discover, for Community. Empty until [loadDirectory].
   List<Person> get directory => [
@@ -920,6 +944,51 @@ class AppStore extends ChangeNotifier {
     reset();
   }
 
+  // Notifications ────────────────────────────────────────────────────────
+
+  final List<AppNotification> _notifications = [];
+  void Function()? _stopWatching;
+
+  /// Newest first; none from people you've blocked.
+  List<AppNotification> get notifications => [
+    for (final n in _notifications)
+      if (!isBlocked(n.actorId)) n,
+  ];
+
+  int get unreadCount => notifications.where((n) => !n.read).length;
+
+  Future<void> _onNotification(AppNotification n) async {
+    if (isBlocked(n.actorId) || _notifications.any((x) => x.id == n.id)) return;
+    _notifications.insert(0, n);
+    // Keep friendships in step with what just happened.
+    if (n.kind == NotificationKind.friendRequest) {
+      _friends[n.actorId] = FriendStatus.incoming;
+    } else if (n.kind == NotificationKind.friendAccepted) {
+      _friends[n.actorId] = FriendStatus.friends;
+    }
+    if (!_people.containsKey(n.actorId) && n.actorId != 'me') {
+      try {
+        for (final p in await remote.people([n.actorId])) {
+          _people[p.id] = p;
+        }
+      } on Object catch (e) {
+        debugPrint('Odyssey: $e');
+      }
+    }
+    incoming.value = n;
+    notifyListeners();
+  }
+
+  /// Marks everything as seen, e.g. when the activity list is opened.
+  void markNotificationsRead() {
+    if (unreadCount == 0) return;
+    for (var i = 0; i < _notifications.length; i++) {
+      _notifications[i] = _notifications[i].copyWith(read: true);
+    }
+    notifyListeners();
+    _sync('notifications-read', remote.markNotificationsRead);
+  }
+
   // Map ──────────────────────────────────────────────────────────────────
 
   /// Opens the map on a story's pin or a plan's route.
@@ -928,7 +997,7 @@ class AppStore extends ChangeNotifier {
     mapFocus.value = id;
   }
 
-  /// Where a new pin starts: your latest story's place, or Hà Nội.
+  /// Where a new pin starts: your latest story's place, or Manila.
   LatLng get home =>
-      myStories.firstOrNull?.point ?? const LatLng(21.0285, 105.8542);
+      myStories.firstOrNull?.point ?? const LatLng(14.5995, 120.9842);
 }

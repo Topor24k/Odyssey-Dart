@@ -67,6 +67,7 @@ flutter:
 
   assets:
     - assets/photos/
+    - assets/data/
 
   # Bundled so text never waits on a download. Both are SIL Open Font
   # Licence; the licences sit beside the files.

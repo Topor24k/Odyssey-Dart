@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 
 import '../../data/app_store.dart';
@@ -13,8 +14,9 @@ import '../app_shell.dart';
 import '../routes.dart';
 import '../stories/story_editor.dart';
 
-/// Stories pinned where they happened, and plans drawn as routes. Pick one
-/// on the map or in the cards below; open it to read it in full.
+/// One map everyone shares: stories pinned where they happened, and plans
+/// drawn as routes. Show everyone's, just your friends', or just yours.
+/// Pick one on the map or in the cards below; open it to read it in full.
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key});
 
@@ -29,6 +31,7 @@ class _MapScreenState extends State<MapScreen> {
   final _map = MapController();
   final _cards = PageController(viewportFraction: 0.86);
   int _mode = 0; // 0 stories, 1 plans
+  int _who = 0; // 0 everyone, 1 friends, 2 yours
   int _index = 0;
 
   @override
@@ -45,13 +48,25 @@ class _MapScreenState extends State<MapScreen> {
     super.dispose();
   }
 
-  List<Story> get _stories => _store.publishedStories;
+  /// Whether a post by these people passes the Everyone / Friends / Yours
+  /// filter.
+  bool _shows(Iterable<String> people) => switch (_who) {
+    1 => people.any(_store.isFriend),
+    2 => people.contains('me'),
+    _ => true,
+  };
+
+  List<Story> get _stories =>
+      _store.publishedStories.where((s) => _shows(s.writerIds)).toList();
 
   /// Posted plans, and your own plans with at least one stop.
-  List<TripPlan> get _plans => [
-    ..._store.postedPlans,
-    ..._store.myPlans.where((p) => !p.posted),
-  ].where((p) => p.stops.isNotEmpty).toList();
+  List<TripPlan> get _plans =>
+      [..._store.postedPlans, ..._store.myPlans.where((p) => !p.posted)]
+          .where(
+            (p) =>
+                p.stops.isNotEmpty && _shows([p.authorId, ...p.companionIds]),
+          )
+          .toList();
 
   int get _count => _mode == 0 ? _stories.length : _plans.length;
 
@@ -59,6 +74,10 @@ class _MapScreenState extends State<MapScreen> {
     final id = _store.mapFocus.value;
     if (id == null) return;
     _store.mapFocus.value = null;
+    // Something hidden by the filter? Show everyone's again to find it.
+    if (!_stories.any((x) => x.id == id) && !_plans.any((x) => x.id == id)) {
+      _who = 0;
+    }
     final s = _stories.indexWhere((x) => x.id == id);
     final p = _plans.indexWhere((x) => x.id == id);
     final mode = s >= 0 ? 0 : (p >= 0 ? 1 : -1);
@@ -115,6 +134,22 @@ class _MapScreenState extends State<MapScreen> {
     if (_count > 0) _show(0);
   }
 
+  void _setWho(int who) {
+    setState(() {
+      _who = who;
+      _index = 0;
+    });
+    if (_cards.hasClients) _cards.jumpToPage(0);
+    if (_count > 0) _show(0);
+  }
+
+  String get _emptyLine {
+    final whose = const ['', ' from friends', ' of yours'][_who];
+    return _mode == 0
+        ? 'No stories$whose yet.'
+        : 'No plans$whose with stops yet.';
+  }
+
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
@@ -138,8 +173,11 @@ class _MapScreenState extends State<MapScreen> {
                   bounds: seaRegion,
                   padding: _fitPadding,
                 ),
+                // Where the map sits until it knows its size and can fit.
+                initialCenter: seaRegion.center,
                 minZoom: 3,
                 maxZoom: 17,
+                cameraConstraint: seaConstraint,
                 backgroundColor: mapWater,
                 interactionOptions: const InteractionOptions(
                   flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
@@ -227,30 +265,37 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
-            // Filter: stories or plans.
+            // Filters: stories or plans, then whose.
             Positioned(
               left: 16,
               top: top + 12,
-              child: Semantics(
-                container: true,
-                label: 'Show on the map',
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    shape: const StadiumBorder(),
-                    shadows: AppShadow.e1,
-                  ),
-                  child: SizedBox(
-                    width: 240,
-                    child: SegmentedControl(
-                      options: [
-                        'Stories · ${stories.length}',
-                        'Plans · ${plans.length}',
-                      ],
-                      selected: _mode,
-                      onChanged: _setMode,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    container: true,
+                    label: 'Show on the map',
+                    child: DecoratedBox(
+                      decoration: ShapeDecoration(
+                        shape: const StadiumBorder(),
+                        shadows: AppShadow.e1,
+                      ),
+                      child: SizedBox(
+                        width: 240,
+                        child: SegmentedControl(
+                          options: [
+                            'Stories · ${stories.length}',
+                            'Plans · ${plans.length}',
+                          ],
+                          selected: _mode,
+                          onChanged: _setMode,
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(height: 8),
+                  _WhoChips(selected: _who, onChanged: _setWho),
+                ],
               ),
             ),
             // Pin a place, then the map controls under it.
@@ -283,9 +328,7 @@ class _MapScreenState extends State<MapScreen> {
               child: _count == 0
                   ? Center(
                       child: Text(
-                        _mode == 0
-                            ? 'No stories yet.'
-                            : 'No plans with stops yet.',
+                        _emptyLine,
                         style: OdysseyType.sans(15, color: AppColors.ink),
                       ),
                     )
@@ -321,6 +364,89 @@ class _MapScreenState extends State<MapScreen> {
           ],
         );
       },
+    );
+  }
+}
+
+/// Whose posts the map shows: everyone's, your friends', or yours.
+class _WhoChips extends StatelessWidget {
+  const _WhoChips({required this.selected, required this.onChanged});
+
+  final int selected;
+  final ValueChanged<int> onChanged;
+
+  static const _labels = ['Everyone', 'Friends', 'Yours'];
+  static const _icons = [
+    Icons.public_rounded,
+    Icons.group_rounded,
+    Icons.person_rounded,
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      container: true,
+      label: 'Whose posts to show',
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < _labels.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Semantics(
+                button: true,
+                selected: i == selected,
+                child: Material(
+                  color: i == selected ? AppColors.inkCard : AppColors.card,
+                  shape: StadiumBorder(
+                    side: BorderSide(
+                      color: i == selected ? AppColors.inkCard : AppColors.line,
+                    ),
+                  ),
+                  elevation: 1,
+                  child: InkWell(
+                    customBorder: const StadiumBorder(),
+                    onTap: i == selected
+                        ? null
+                        : () {
+                            HapticFeedback.selectionClick();
+                            onChanged(i);
+                          },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            _icons[i],
+                            size: 16,
+                            color: i == selected
+                                ? AppColors.onInkCard
+                                : AppColors.ink,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            _labels[i],
+                            style: OdysseyType.sans(
+                              13,
+                              color: i == selected
+                                  ? AppColors.onInkCard
+                                  : AppColors.ink,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

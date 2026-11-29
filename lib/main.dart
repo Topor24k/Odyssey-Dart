@@ -5,6 +5,7 @@ import 'data/backend.dart';
 import 'intro/splash_screen.dart';
 import 'theme/odyssey_theme.dart';
 import 'theme/theme_host.dart';
+import 'widgets/map_bits.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -12,6 +13,7 @@ Future<void> main() async {
   // Restores the saved session too, so signed-in people skip log in.
   final backend = Backend.init();
   AppColors.use(await ThemePrefs.load() ? darkPalette : lightPalette);
+  MapLook.restore();
   await backend;
   runApp(const OdysseyApp());
 }

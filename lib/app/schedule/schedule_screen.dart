@@ -125,7 +125,7 @@ class _ScheduleScreenState extends State<ScheduleScreen> {
                           const SizedBox(height: 12),
                           SoftField(
                             controller: _search,
-                            hint: 'Search by name, place or friend',
+                            hint: 'Search e.g. Baguio, Boracay or Juan',
                             icon: Icons.search,
                             textCapitalization: TextCapitalization.none,
                             onChanged: (_) => setState(() {}),
@@ -624,14 +624,14 @@ class _ItemSheetState extends State<_ItemSheet> {
               SoftField(
                 controller: _title,
                 label: 'What',
-                hint: 'e.g. Sleeper bus to Hà Giang',
+                hint: 'e.g. Bus to Baguio',
                 onChanged: (_) => setState(() {}),
               ),
               const SizedBox(height: 12),
               SoftField(
                 controller: _place,
                 label: 'Where (optional)',
-                hint: 'e.g. Mỹ Đình bus station',
+                hint: 'e.g. Victory Liner, Cubao',
                 icon: Icons.place_outlined,
                 textCapitalization: TextCapitalization.words,
               ),

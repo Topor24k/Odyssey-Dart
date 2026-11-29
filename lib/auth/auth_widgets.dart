@@ -108,10 +108,14 @@ class LineField extends StatefulWidget {
     this.trailing,
     this.textCapitalization = TextCapitalization.none,
     this.onSubmitted,
+    this.hint,
   });
 
   final String label;
   final TextEditingController controller;
+
+  /// A sample answer, shown when the field is focused and empty.
+  final String? hint;
   final FormFieldValidator<String>? validator;
   final TextInputType? keyboardType;
   final TextInputAction textInputAction;
@@ -170,6 +174,11 @@ class _LineFieldState extends State<LineField> {
       style: OdysseyType.sans(17, color: Mist.strong, weight: FontWeight.w500),
       decoration: InputDecoration(
         labelText: widget.label,
+        hintText: widget.hint,
+        hintStyle: OdysseyType.sans(
+          16.5,
+          color: Mist.soft.withValues(alpha: 0.6),
+        ),
         labelStyle: OdysseyType.sans(16.5, color: Mist.soft),
         floatingLabelStyle: OdysseyType.sans(13, color: Mist.soft),
         errorStyle: OdysseyType.sans(

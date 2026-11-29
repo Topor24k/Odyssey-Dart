@@ -1,5 +1,6 @@
-import 'dart:typed_data';
+import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -28,6 +29,8 @@ class Snapshot {
     this.commentReactions = const {},
     this.saved = const {},
     this.blocked = const {},
+    this.address = const Address(),
+    this.notifications = const [],
   });
 
   final Person me;
@@ -49,6 +52,12 @@ class Snapshot {
 
   /// People you've blocked.
   final Set<String> blocked;
+
+  /// Your own address (private to you).
+  final Address address;
+
+  /// Things that happened for you, newest first.
+  final List<AppNotification> notifications;
 }
 
 /// Where the app's data lives. The app uses [SupabaseRemote]; tests use
@@ -64,6 +73,15 @@ abstract class Remote {
   Future<String> upload(Uint8List bytes);
 
   Future<void> saveProfile(Person me);
+  Future<void> saveAddress(Address address);
+  Future<void> markNotificationsRead();
+
+  /// Profiles of people the app hasn't loaded yet.
+  Future<List<Person>> people(Iterable<String> ids);
+
+  /// Calls [onNew] for each notification as it arrives, until the returned
+  /// function is called.
+  void Function() watchNotifications(void Function(AppNotification) onNew);
   Future<void> saveStory(Story story);
   Future<void> deleteStory(String id);
   Future<void> savePlan(TripPlan plan);
@@ -118,6 +136,15 @@ class OfflineRemote implements Remote {
 
   @override
   Future<void> saveProfile(Person me) async {}
+  @override
+  Future<void> saveAddress(Address address) async {}
+  @override
+  Future<void> markNotificationsRead() async {}
+  @override
+  Future<List<Person>> people(Iterable<String> ids) async => const [];
+  @override
+  void Function() watchNotifications(void Function(AppNotification) onNew) =>
+      () {};
   @override
   Future<void> saveStory(Story story) async {}
   @override
@@ -243,6 +270,29 @@ class SupabaseRemote implements Remote {
           : (requester == uid ? FriendStatus.requested : FriendStatus.incoming);
     }
 
+    var address = const Address();
+    try {
+      final row = await _db
+          .from('addresses')
+          .select()
+          .eq('user_id', uid)
+          .maybeSingle();
+      if (row != null) address = _address(row);
+    } on PostgrestException catch (e) {
+      debugPrint('Addresses not set up yet: ${e.message}');
+    }
+    var notifications = <AppNotification>[];
+    try {
+      final rows = await _db
+          .from('notifications')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(60);
+      notifications = [for (final r in rows) ?_notification(r)];
+    } on PostgrestException catch (e) {
+      debugPrint('Notifications not set up yet: ${e.message}');
+    }
+
     final postIds = [...stories.keys, ...plans.keys];
     final reactionRows = await _whereIn(
       'reactions',
@@ -286,6 +336,7 @@ class SupabaseRemote implements Remote {
       for (final s in schedule) ...s.peopleIds,
       ...friends.keys,
       for (final list in comments.values) ...list.map((c) => c.authorId),
+      for (final n in notifications) n.actorId,
     }..remove('me');
     final people = {
       for (final r in await _whereIn('profiles', 'id', ids.map(_row)))
@@ -304,6 +355,8 @@ class SupabaseRemote implements Remote {
       commentReactions: commentReactions,
       saved: {for (final r in rows(7)) r['post_id'] as String},
       blocked: {for (final r in rows(8)) _app(r['blocked_id'] as String)},
+      address: address,
+      notifications: notifications,
     );
   }
 
@@ -368,6 +421,51 @@ class SupabaseRemote implements Remote {
 
   /// The author saves the whole story; a co-writer can only update it (row
   /// security lets only the author create it).
+  @override
+  Future<void> saveAddress(Address a) => _db.from('addresses').upsert({
+    'user_id': _uid,
+    'country': a.country,
+    'region': a.region,
+    'province': a.province,
+    'city': a.city,
+    'barangay': a.barangay,
+    'street': a.street,
+  });
+
+  @override
+  Future<void> markNotificationsRead() => _db
+      .from('notifications')
+      .update({'read': true})
+      .eq('user_id', _uid)
+      .eq('read', false);
+
+  @override
+  Future<List<Person>> people(Iterable<String> ids) async => [
+    for (final r in await _whereIn('profiles', 'id', ids.map(_row))) _person(r),
+  ];
+
+  @override
+  void Function() watchNotifications(void Function(AppNotification) onNew) {
+    final channel = _db
+        .channel('notifications-$_uid')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.insert,
+          schema: 'public',
+          table: 'notifications',
+          filter: PostgresChangeFilter(
+            type: PostgresChangeFilterType.eq,
+            column: 'user_id',
+            value: _uid,
+          ),
+          callback: (payload) {
+            final n = _notification(payload.newRecord);
+            if (n != null) onNew(n);
+          },
+        )
+        .subscribe();
+    return () => _db.removeChannel(channel);
+  }
+
   @override
   Future<void> saveStory(Story s) {
     final row = _storyRow(s);
@@ -594,6 +692,31 @@ class SupabaseRemote implements Remote {
         fallback: Photos.coverFor(id),
       ),
       avatar: avatar == null || avatar.isEmpty ? null : Photo.network(avatar),
+    );
+  }
+
+  Address _address(Map<String, dynamic> r) => Address(
+    country: (r['country'] as String?) ?? 'Philippines',
+    region: (r['region'] as String?) ?? '',
+    province: (r['province'] as String?) ?? '',
+    city: (r['city'] as String?) ?? '',
+    barangay: (r['barangay'] as String?) ?? '',
+    street: (r['street'] as String?) ?? '',
+  );
+
+  AppNotification? _notification(Map<String, dynamic> r) {
+    final kind = NotificationKind.fromDb((r['kind'] as String?) ?? '');
+    final actor = r['actor_id'] as String?;
+    if (kind == null || actor == null) return null;
+    return AppNotification(
+      id: r['id'] as String,
+      kind: kind,
+      actorId: _app(actor),
+      at: _time(r['created_at']) ?? DateTime.now(),
+      postId: r['post_id'] as String?,
+      commentId: r['comment_id'] as String?,
+      detail: (r['detail'] as String?) ?? '',
+      read: r['read'] as bool? ?? false,
     );
   }
 

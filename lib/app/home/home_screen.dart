@@ -307,7 +307,7 @@ class _Header extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final nudges = store.nudges;
+    final waiting = store.unreadCount + store.nudges.length;
     return Row(
       children: [
         Semantics(
@@ -336,7 +336,7 @@ class _Header extends StatelessWidget {
             ],
           ),
         ),
-        _Bell(count: nudges.length, onTap: () => _showReminders(context)),
+        _Bell(count: waiting, onTap: () => _showReminders(context)),
       ],
     );
   }
@@ -345,7 +345,7 @@ class _Header extends StatelessWidget {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (_) => const _RemindersSheet(),
+      builder: (_) => const _BellSheet(),
     );
   }
 }
@@ -388,8 +388,8 @@ class _BellState extends State<_Bell> with SingleTickerProviderStateMixin {
     return Semantics(
       liveRegion: true,
       label: widget.count == 0
-          ? 'Reminders, none'
-          : 'Reminders, ${widget.count} waiting',
+          ? 'Notifications, none'
+          : 'Notifications, ${widget.count} new',
       button: true,
       excludeSemantics: true,
       child: AnimatedBuilder(
@@ -401,7 +401,7 @@ class _BellState extends State<_Bell> with SingleTickerProviderStateMixin {
         ),
         child: RoundIconButton(
           icon: Icons.notifications_none_rounded,
-          tooltip: 'Reminders',
+          tooltip: 'Notifications',
           badge: widget.count > 0,
           onTap: widget.onTap,
         ),
@@ -410,20 +410,42 @@ class _BellState extends State<_Bell> with SingleTickerProviderStateMixin {
   }
 }
 
-class _RemindersSheet extends StatelessWidget {
-  const _RemindersSheet();
+/// The bell's sheet: what people did (Activity) and what's worth doing
+/// (Reminders). Opening it marks activity as seen.
+class _BellSheet extends StatefulWidget {
+  const _BellSheet();
+
+  @override
+  State<_BellSheet> createState() => _BellSheetState();
+}
+
+class _BellSheetState extends State<_BellSheet> {
+  final _store = AppStore.instance;
+  late int _tab = _store.unreadCount > 0 || _store.nudges.isEmpty ? 0 : 1;
+
+  /// What was new when the sheet opened, so it stays highlighted.
+  late final Set<String> _new = {
+    for (final n in _store.notifications)
+      if (!n.read) n.id,
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    _store.markNotificationsRead();
+  }
 
   @override
   Widget build(BuildContext context) {
-    final store = AppStore.instance;
     return ListenableBuilder(
-      listenable: store,
+      listenable: _store,
       builder: (context, _) {
-        final nudges = store.nudges;
+        final activity = _store.notifications;
+        final nudges = _store.nudges;
         return SafeArea(
           child: ConstrainedBox(
             constraints: BoxConstraints(
-              maxHeight: MediaQuery.sizeOf(context).height * 0.75,
+              maxHeight: MediaQuery.sizeOf(context).height * 0.8,
             ),
             child: ListView(
               shrinkWrap: true,
@@ -438,94 +460,38 @@ class _RemindersSheet extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        'Reminders',
+                        'Notifications',
                         style: OdysseyType.display(24, weight: FontWeight.w700),
                       ),
                     ),
-                    TextButton(
-                      onPressed: () => showReminderSettings(context),
-                      child: Text(
-                        'Settings',
-                        style: OdysseyType.sans(15, weight: FontWeight.w600),
+                    if (_tab == 1)
+                      TextButton(
+                        onPressed: () => showReminderSettings(context),
+                        child: Text(
+                          'Settings',
+                          style: OdysseyType.sans(15, weight: FontWeight.w600),
+                        ),
                       ),
-                    ),
                   ],
                 ),
                 const SizedBox(height: AppSpace.s),
-                if (nudges.isEmpty)
-                  const EmptyState(
-                    art: LineArt.check,
-                    title: 'All done',
-                    body: 'Nothing to write up or post right now.',
-                  ),
-                for (final n in nudges)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpace.m),
-                    child: SwipeRow(
-                      key: ValueKey(n.id),
-                      actions: [
-                        SwipeAction(
-                          label: 'Dismiss',
-                          icon: Icons.close_rounded,
-                          onTap: () => store.dismissNudge(n.id),
-                        ),
-                      ],
-                      child: AppCard(
-                        color: AppColors.surface,
-                        padding: const EdgeInsets.all(AppSpace.l),
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          _act(context, n);
-                        },
-                        child: Row(
-                          children: [
-                            IconTile(switch (n.kind) {
-                              NudgeKind.documentDay => Icons.edit_note_rounded,
-                              NudgeKind.postPlan => Icons.flight_land_rounded,
-                              NudgeKind.finishDraft => Icons.drafts_outlined,
-                            }, size: 48),
-                            const SizedBox(width: AppSpace.m),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    n.title,
-                                    style: OdysseyType.sans(
-                                      15,
-                                      weight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    n.body,
-                                    style: OdysseyType.sans(
-                                      13,
-                                      color: AppColors.muted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(width: AppSpace.s),
-                            Text(
-                              n.action,
-                              style: OdysseyType.sans(
-                                13,
-                                weight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                if (nudges.isNotEmpty)
-                  Text(
-                    'Swipe a reminder left to dismiss it.',
-                    textAlign: TextAlign.center,
-                    style: OdysseyType.sans(13, color: AppColors.muted),
-                  ),
+                SegmentedControl(
+                  options: [
+                    activity.isEmpty
+                        ? 'Activity'
+                        : 'Activity · ${activity.length}',
+                    nudges.isEmpty
+                        ? 'Reminders'
+                        : 'Reminders · ${nudges.length}',
+                  ],
+                  selected: _tab,
+                  onChanged: (i) => setState(() => _tab = i),
+                ),
+                const SizedBox(height: AppSpace.m),
+                if (_tab == 0)
+                  ..._activity(context, activity)
+                else
+                  ..._reminders(context, nudges),
               ],
             ),
           ),
@@ -534,17 +500,241 @@ class _RemindersSheet extends StatelessWidget {
     );
   }
 
+  List<Widget> _activity(BuildContext context, List<AppNotification> items) {
+    if (items.isEmpty) {
+      return const [
+        EmptyState(
+          art: LineArt.check,
+          title: 'Nothing new',
+          body: 'Reactions, comments and friend requests show up here.',
+        ),
+      ];
+    }
+    return [
+      for (final n in items)
+        Padding(
+          padding: const EdgeInsets.only(bottom: AppSpace.s),
+          child: _NotificationRow(
+            item: n,
+            fresh: _new.contains(n.id),
+            onTap: () => _open(context, n),
+          ),
+        ),
+    ];
+  }
+
+  void _open(BuildContext context, AppNotification n) {
+    final who = _store.person(n.actorId);
+    Navigator.of(context).pop();
+    switch (n.kind) {
+      case NotificationKind.friendRequest:
+        openCommunity(context);
+      case NotificationKind.friendAccepted:
+        openProfile(context, who);
+      case NotificationKind.scheduleInvite:
+        openSchedule(context);
+      default:
+        final post = n.postId == null ? null : _store.post(n.postId!);
+        if (post != null) {
+          openPost(context, post);
+        } else {
+          openProfile(context, who);
+        }
+    }
+  }
+
+  List<Widget> _reminders(BuildContext context, List<Nudge> nudges) => [
+    if (nudges.isEmpty)
+      const EmptyState(
+        art: LineArt.check,
+        title: 'All done',
+        body: 'Nothing to write up or post right now.',
+      ),
+    for (final n in nudges)
+      Padding(
+        padding: const EdgeInsets.only(bottom: AppSpace.m),
+        child: SwipeRow(
+          key: ValueKey(n.id),
+          actions: [
+            SwipeAction(
+              label: 'Dismiss',
+              icon: Icons.close_rounded,
+              onTap: () => _store.dismissNudge(n.id),
+            ),
+          ],
+          child: AppCard(
+            color: AppColors.surface,
+            padding: const EdgeInsets.all(AppSpace.l),
+            onTap: () {
+              Navigator.of(context).pop();
+              _act(context, n);
+            },
+            child: Row(
+              children: [
+                IconTile(switch (n.kind) {
+                  NudgeKind.documentDay => Icons.edit_note_rounded,
+                  NudgeKind.postPlan => Icons.flight_land_rounded,
+                  NudgeKind.finishDraft => Icons.drafts_outlined,
+                }, size: 48),
+                const SizedBox(width: AppSpace.m),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        n.title,
+                        style: OdysseyType.sans(15, weight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        n.body,
+                        style: OdysseyType.sans(13, color: AppColors.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: AppSpace.s),
+                Text(
+                  n.action,
+                  style: OdysseyType.sans(13, weight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    if (nudges.isNotEmpty)
+      Text(
+        'Swipe a reminder left to dismiss it.',
+        textAlign: TextAlign.center,
+        style: OdysseyType.sans(13, color: AppColors.muted),
+      ),
+  ];
+
   void _act(BuildContext context, Nudge n) {
-    final store = AppStore.instance;
     switch (n.kind) {
       case NudgeKind.documentDay:
         documentPlanDay(context, n.planId!, n.dayIndex!);
       case NudgeKind.postPlan:
         openPlan(context, n.planId!);
       case NudgeKind.finishDraft:
-        final story = store.story(n.storyId!);
+        final story = _store.story(n.storyId!);
         if (story != null) editStory(context, story);
     }
+  }
+}
+
+/// One notification: who, what, when — new ones tinted.
+class _NotificationRow extends StatelessWidget {
+  const _NotificationRow({
+    required this.item,
+    required this.fresh,
+    required this.onTap,
+  });
+
+  final AppNotification item;
+  final bool fresh;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final who = AppStore.instance.person(item.actorId);
+    final icon = switch (item.kind) {
+      NotificationKind.reaction || NotificationKind.commentReaction =>
+        Reaction.values.where((r) => r.name == item.detail).firstOrNull?.icon ??
+            Icons.favorite_rounded,
+      NotificationKind.comment ||
+      NotificationKind.reply => Icons.chat_bubble_rounded,
+      NotificationKind.friendRequest => Icons.person_add_alt_1_rounded,
+      NotificationKind.friendAccepted => Icons.how_to_reg_rounded,
+      NotificationKind.coWriter => Icons.edit_note_rounded,
+      NotificationKind.companion => Icons.route_rounded,
+      NotificationKind.scheduleInvite => Icons.event_rounded,
+      NotificationKind.planCopied => Icons.content_copy_rounded,
+    };
+    return Semantics(
+      button: true,
+      label: '${who.name} ${item.describe()}, ${agoLabel(item.at)}',
+      excludeSemantics: true,
+      child: Material(
+        color: fresh ? AppColors.surface2 : AppColors.surface,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpace.m),
+            child: Row(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Avatar(who, size: 46),
+                    Positioned(
+                      right: -4,
+                      bottom: -4,
+                      child: Container(
+                        width: 24,
+                        height: 24,
+                        decoration: BoxDecoration(
+                          color: AppColors.accent,
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: AppColors.surface,
+                            width: 2,
+                          ),
+                        ),
+                        child: Icon(icon, size: 12, color: AppColors.onAccent),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(width: AppSpace.m),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(
+                              text: who.name,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            TextSpan(text: ' ${item.describe()}'),
+                          ],
+                        ),
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: OdysseyType.sans(15, height: 1.35),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        agoLabel(item.at),
+                        style: OdysseyType.sans(13, color: AppColors.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                if (fresh)
+                  Container(
+                    width: 10,
+                    height: 10,
+                    margin: const EdgeInsets.only(left: AppSpace.s),
+                    decoration: BoxDecoration(
+                      color: AppColors.accent,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: AppColors.foreground, width: 1),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

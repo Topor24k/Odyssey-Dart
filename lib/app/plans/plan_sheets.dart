@@ -218,7 +218,7 @@ class _NewPlanSheetState extends State<_NewPlanSheet> {
       SoftField(
         controller: _title,
         label: 'Trip name',
-        hint: 'e.g. Hà Giang Loop',
+        hint: 'e.g. Bohol in 3 Days',
         textCapitalization: TextCapitalization.words,
         onChanged: (_) => setState(() {}),
       ),
@@ -359,7 +359,7 @@ class _EditPlanSheetState extends State<_EditPlanSheet> {
       SoftField(
         controller: _title,
         label: 'Trip name',
-        hint: 'e.g. Hà Giang Loop',
+        hint: 'e.g. Bohol in 3 Days',
         textCapitalization: TextCapitalization.words,
         onChanged: (_) => setState(() {}),
       ),
@@ -367,7 +367,7 @@ class _EditPlanSheetState extends State<_EditPlanSheet> {
       SoftField(
         controller: _summary,
         label: 'One line about it (optional)',
-        hint: 'Shown on the plan when you post it',
+        hint: 'e.g. Chocolate Hills, river cruise and lechon',
         minLines: 2,
         maxLines: 4,
       ),
@@ -584,7 +584,7 @@ class _StopSheetState extends State<_StopSheet> {
       SoftField(
         controller: _name,
         label: 'Name of the place',
-        hint: 'e.g. Heaven\'s Gate, Quản Bạ',
+        hint: 'e.g. Chocolate Hills, Carmen',
         textCapitalization: TextCapitalization.words,
         onChanged: (_) => setState(() {}),
       ),
@@ -750,7 +750,7 @@ class _DocumentSheetState extends State<_DocumentSheet> {
       SoftField(
         controller: _note,
         label: 'What happened?',
-        hint: 'The moment you\'ll want to remember…',
+        hint: 'e.g. Sunset at Panglao, then halo-halo by the beach…',
         minLines: 4,
         maxLines: 10,
         onChanged: (_) => setState(() {}),

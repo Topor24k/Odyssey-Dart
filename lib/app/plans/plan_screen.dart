@@ -500,8 +500,11 @@ class _RouteMapState extends State<_RouteMap> {
                 mapController: _map,
                 options: MapOptions(
                   initialCameraFit: _fit(points),
-                  initialCenter: points.first,
+                  initialCenter: insideSea(points.first),
                   initialZoom: 10,
+                  minZoom: 3,
+                  maxZoom: 17,
+                  cameraConstraint: seaConstraint,
                   backgroundColor: mapWater,
                   interactionOptions: const InteractionOptions(
                     flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag,

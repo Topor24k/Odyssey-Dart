@@ -123,10 +123,11 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
                 FlutterMap(
                   mapController: _map,
                   options: MapOptions(
-                    initialCenter: start ?? const LatLng(16, 106),
-                    initialZoom: start != null ? 10 : 4.6,
+                    initialCenter: insideSea(start ?? philippinesCenter),
+                    initialZoom: start != null ? 10 : 5.2,
                     minZoom: 3,
                     maxZoom: 17,
+                    cameraConstraint: seaConstraint,
                     backgroundColor: mapWater,
                     interactionOptions: const InteractionOptions(
                       flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
@@ -216,7 +217,7 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
                   SoftField(
                     controller: _name,
                     label: 'Name of the place',
-                    hint: 'e.g. Mã Pí Lèng Pass, Hà Giang',
+                    hint: 'e.g. Kayangan Lake, Coron',
                     icon: Icons.place_outlined,
                     textCapitalization: TextCapitalization.words,
                     onChanged: (_) => setState(() {}),
