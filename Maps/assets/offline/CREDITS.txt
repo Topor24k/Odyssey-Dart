@@ -1,0 +1,23 @@
+Odyssey offline Southeast Asia map pack
+
+Basemap: Protomaps daily build 20261129, basemap schema 4.15.2.
+https://build.protomaps.com/20261129.pmtiles
+https://docs.protomaps.com/basemaps/downloads
+OpenStreetMap data: https://www.openstreetmap.org/copyright
+Open Database License: https://opendatacommons.org/licenses/odbl/1-0/
+Natural Earth: public domain, https://www.naturalearthdata.com/about/terms-of-use/
+Protomaps attribution: https://protomaps.com/about
+
+Place search: GeoNames country extracts BN, KH, ID, LA, MY, MM, PH, SG, TH, TL, VN.
+https://download.geonames.org/export/dump/
+Creative Commons Attribution 4.0: https://creativecommons.org/licenses/by/4.0/
+Data is supplied as-is; names, coverage and coordinates may be incomplete or inaccurate.
+Includes populated places and selected natural/cultural features, not complete addresses/businesses.
+
+Extraction boundary: user-supplied SouthEastAsia_Country_Boundaries.kml (11 countries).
+Display data: zoom levels 0-11, overzoomed through 16; no satellite or terrain imagery.
+The map style omits buildings, local streets and 3D terrain. Search coverage is independent of style.
+
+Fonts: Google Noto Sans, Thai, Lao, Khmer, Myanmar; SIL Open Font License 1.1.
+The five license files are bundled alongside the fonts under assets/fonts/.
+Renderer: flutter_map_vector_tiles 2.12.0, BSD 3-Clause; see Maps/vendor/.

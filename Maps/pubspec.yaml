@@ -1,0 +1,50 @@
+name: odyssey_map
+description: Southeast Asia maps for Odyssey, independent of the host app.
+version: 0.1.0
+publish_to: none
+environment:
+  sdk: ^3.12.0
+  flutter: '>=3.44.0'
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_map: ^8.3.2
+  latlong2: ^0.10.1
+  flutter_map_vector_tiles:
+    path: vendor/flutter_map_vector_tiles
+  archive: ^4.6.0
+  shared_preferences: ^2.5.6
+  unorm_dart: ^0.3.2
+  http: ^1.0.0
+  geolocator: ^14.0.0
+  url_launcher: ^6.3.0
+  supabase_flutter: ^2.18.3
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/atlas/tourist_spots.json
+    - assets/atlas/pilot_walk.json
+    - assets/atlas/pilot_drive.json
+    - assets/atlas/PILOT_LICENSE.txt
+    - assets/offline/
+    - assets/fonts/
+  fonts:
+    - family: OdysseyMapSans
+      fonts:
+        - asset: assets/fonts/notosans.ttf
+    - family: OdysseyMapThai
+      fonts:
+        - asset: assets/fonts/notosansthai.ttf
+    - family: OdysseyMapLao
+      fonts:
+        - asset: assets/fonts/notosanslao.ttf
+    - family: OdysseyMapKhmer
+      fonts:
+        - asset: assets/fonts/notosanskhmer.ttf
+    - family: OdysseyMapMyanmar
+      fonts:
+        - asset: assets/fonts/notosansmyanmar.ttf
