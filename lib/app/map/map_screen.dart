@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
 
 import '../../data/app_store.dart';
 import '../../data/models.dart';
@@ -158,6 +159,22 @@ class _MapScreenState extends State<MapScreen> {
     }
   }
 
+  /// Opens up a group of pins: zooms in until they stand apart.
+  void _zoomInto(List<LatLng> points) {
+    final bounds = LatLngBounds.fromPoints(points);
+    final close =
+        (bounds.north - bounds.south).abs() < 0.02 &&
+        (bounds.east - bounds.west).abs() < 0.02;
+    if (close) {
+      final c = _map.camera;
+      _map.move(bounds.center, (c.zoom + 3).clamp(seaMinZoom, 17));
+    } else {
+      _map.fitCamera(
+        CameraFit.bounds(bounds: bounds, padding: _fitPadding, maxZoom: 16),
+      );
+    }
+  }
+
   void _setWho(int who) {
     setState(() {
       _who = who;
@@ -212,52 +229,56 @@ class _MapScreenState extends State<MapScreen> {
                       ),
                     ],
                   ),
-                MarkerLayer(
-                  markers: _mode == 0
-                      ? [
-                          for (var i = 0; i < stories.length; i++)
-                            Marker(
-                              point: stories[i].point,
-                              width: 140,
-                              height: 64,
-                              alignment: const Alignment(0.62, -0.7),
-                              child: _PhotoPin(
-                                photo: stories[i].cover,
-                                label: stories[i].place.split(',').first,
-                                selected: i == index,
-                                mine: stories[i].writerIds.contains('me'),
-                                semantics: 'Story: ${stories[i].title}',
-                                onTap: () => _select(i, fromMap: true),
-                              ),
-                            ),
-                        ]
-                      : [
-                          if (selectedPlan != null)
-                            for (var i = 0; i < selectedPlan.stops.length; i++)
-                              Marker(
-                                point: selectedPlan.stops[i].point,
-                                width: 30,
-                                height: 30,
-                                child: StopPin(number: i + 1),
-                              ),
-                          for (var i = 0; i < plans.length; i++)
-                            if (i != index)
-                              Marker(
-                                point: plans[i].stops.first.point,
-                                width: 140,
-                                height: 64,
-                                alignment: const Alignment(0.62, -0.7),
-                                child: _PhotoPin(
-                                  photo: plans[i].cover,
-                                  label: plans[i].title,
-                                  selected: false,
-                                  mine: plans[i].authorId == 'me',
-                                  semantics: 'Plan: ${plans[i].title}',
-                                  onTap: () => _select(i, fromMap: true),
-                                ),
-                              ),
-                        ],
-                ),
+                if (_mode == 0)
+                  _PinLayer(
+                    items: [
+                      for (var i = 0; i < stories.length; i++)
+                        _PinItem(
+                          index: i,
+                          point: stories[i].point,
+                          photo: stories[i].cover,
+                          label: stories[i].place.split(',').first,
+                          mine: stories[i].writerIds.contains('me'),
+                          weight: _store.totalReactions(stories[i].id),
+                          semantics: 'Story: ${stories[i].title}',
+                        ),
+                    ],
+                    selected: stories.isEmpty ? null : index,
+                    onSelect: (i) => _select(i, fromMap: true),
+                    onZoomInto: _zoomInto,
+                  )
+                else ...[
+                  if (selectedPlan != null)
+                    MarkerLayer(
+                      markers: [
+                        for (var i = 0; i < selectedPlan.stops.length; i++)
+                          Marker(
+                            point: selectedPlan.stops[i].point,
+                            width: 30,
+                            height: 30,
+                            child: StopPin(number: i + 1),
+                          ),
+                      ],
+                    ),
+                  _PinLayer(
+                    items: [
+                      for (var i = 0; i < plans.length; i++)
+                        if (i != index)
+                          _PinItem(
+                            index: i,
+                            point: plans[i].stops.first.point,
+                            photo: plans[i].cover,
+                            label: plans[i].title,
+                            mine: plans[i].authorId == 'me',
+                            weight: _store.totalReactions(plans[i].id),
+                            semantics: 'Plan: ${plans[i].title}',
+                          ),
+                    ],
+                    selected: null,
+                    onSelect: (i) => _select(i, fromMap: true),
+                    onZoomInto: _zoomInto,
+                  ),
+                ],
                 if (_found != null)
                   MarkerLayer(
                     markers: [
@@ -399,7 +420,9 @@ class _MapScreenState extends State<MapScreen> {
                                   line:
                                       '${stories[i].place} · '
                                       '${_store.person(stories[i].authorId).firstName}',
-                                  kind: 'Story',
+                                  kind: stories[i].categories.isEmpty
+                                      ? 'Story'
+                                      : 'Story · ${stories[i].categories.first.label}',
                                   onTap: () =>
                                       openStory(context, stories[i].id),
                                 )
@@ -733,11 +756,130 @@ class _PinButton extends StatelessWidget {
   }
 }
 
-/// A round photo on the map with a dot on the exact spot and a name.
+/// One story or plan to pin on the map.
+class _PinItem {
+  const _PinItem({
+    required this.index,
+    required this.point,
+    required this.photo,
+    required this.label,
+    required this.mine,
+    required this.weight,
+    required this.semantics,
+  });
+
+  /// Its place in the cards strip.
+  final int index;
+  final LatLng point;
+  final Photo photo;
+  final String label;
+  final bool mine;
+
+  /// How popular it is (reactions): the most popular leads its group.
+  final int weight;
+  final String semantics;
+}
+
+/// Photo pins that suit the zoom: small and gathered into one pin per area
+/// when zoomed far out (the most popular story stands for the others, with
+/// a count), then growing and separating, names and all, as the map zooms
+/// in. The selected pin always stands on its own, full size.
+class _PinLayer extends StatelessWidget {
+  const _PinLayer({
+    required this.items,
+    required this.selected,
+    required this.onSelect,
+    required this.onZoomInto,
+  });
+
+  final List<_PinItem> items;
+
+  /// The [_PinItem.index] of the selected pin, if any.
+  final int? selected;
+  final ValueChanged<int> onSelect;
+  final ValueChanged<List<LatLng>> onZoomInto;
+
+  @override
+  Widget build(BuildContext context) {
+    final camera = MapCamera.of(context);
+    final zoom = camera.zoom;
+    final size = zoom < 6 ? 30.0 : (zoom < 8.5 ? 38.0 : 46.0);
+    final named = zoom >= 8.5;
+    final chosen = items.where((p) => p.index == selected).firstOrNull;
+    final groups = clusterPins(
+      [
+        for (final p in items)
+          if (p.index != selected) p,
+      ],
+      point: (p) => p.point,
+      weight: (p) => p.weight,
+      crs: camera.crs,
+      // Half zoom steps, so groups split as you zoom without flickering.
+      zoom: (zoom * 2).floorToDouble() / 2,
+      // Pins gather only when they'd overlap.
+      radius: size + 10,
+    );
+    return MarkerLayer(
+      markers: [
+        for (final g in groups)
+          _marker(g.first, size: size, named: named, group: g),
+        // A little larger than the rest so it stands out, but it shrinks
+        // with the zoom too, and is named only once there's room.
+        if (chosen != null)
+          _marker(
+            chosen,
+            size: size + 8 > 46 ? 46 : size + 8,
+            named: zoom >= 7,
+            group: [chosen],
+            selected: true,
+          ),
+      ],
+    );
+  }
+
+  Marker _marker(
+    _PinItem p, {
+    required double size,
+    required bool named,
+    required List<_PinItem> group,
+    bool selected = false,
+  }) {
+    final width = named ? 150.0 : size + 16;
+    final height = size + 12;
+    final more = group.length - 1;
+    return Marker(
+      key: ValueKey('pin-${p.index}'),
+      point: p.point,
+      width: width,
+      height: height,
+      // Puts the dot under the photo exactly on the place.
+      alignment: Alignment(1 - size / width, 1 - 2 * (size + 7.5) / height),
+      child: _PhotoPin(
+        photo: p.photo,
+        label: named ? p.label : null,
+        size: size,
+        count: group.length,
+        selected: selected,
+        mine: p.mine,
+        semantics: more == 0
+            ? p.semantics
+            : '${p.semantics}, and $more more here. Tap to zoom in.',
+        onTap: more == 0
+            ? () => onSelect(p.index)
+            : () => onZoomInto([for (final q in group) q.point]),
+      ),
+    );
+  }
+}
+
+/// A round photo on the map with a dot on the exact spot, a name when
+/// there's room, and a count when it stands for several.
 class _PhotoPin extends StatelessWidget {
   const _PhotoPin({
     required this.photo,
     required this.label,
+    required this.size,
+    required this.count,
     required this.selected,
     required this.mine,
     required this.semantics,
@@ -745,7 +887,9 @@ class _PhotoPin extends StatelessWidget {
   });
 
   final Photo photo;
-  final String label;
+  final String? label;
+  final double size;
+  final int count;
   final bool selected;
   final bool mine;
   final String semantics;
@@ -753,6 +897,7 @@ class _PhotoPin extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final border = size < 34 ? 2.0 : 3.0;
     return Semantics(
       button: true,
       label: semantics,
@@ -769,27 +914,60 @@ class _PhotoPin extends StatelessWidget {
                   alignment: Alignment.bottomCenter,
                   duration: const Duration(milliseconds: 200),
                   curve: Curves.easeOutBack,
-                  child: Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: Colors.white,
-                      border: Border.all(
-                        color: selected
-                            ? AppColors.accent
-                            : (mine ? AppColors.ink : Colors.white),
-                        width: 3,
-                      ),
-                      boxShadow: const [
-                        BoxShadow(
-                          color: Color(0x33000000),
-                          blurRadius: 8,
-                          offset: Offset(0, 3),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        width: size,
+                        height: size,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white,
+                          border: Border.all(
+                            color: selected
+                                ? AppColors.accent
+                                : (mine ? AppColors.ink : Colors.white),
+                            width: border,
+                          ),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x33000000),
+                              blurRadius: 8,
+                              offset: Offset(0, 3),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                    child: ClipOval(child: PhotoImage(photo, width: 48)),
+                        child: ClipOval(child: PhotoImage(photo, width: size)),
+                      ),
+                      if (count > 1)
+                        Positioned(
+                          right: -8,
+                          top: -5,
+                          child: Container(
+                            constraints: const BoxConstraints(minWidth: 20),
+                            height: 20,
+                            padding: const EdgeInsets.symmetric(horizontal: 5),
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: AppColors.inkCard,
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: Colors.white,
+                                width: 1.5,
+                              ),
+                            ),
+                            child: Text(
+                              '$count',
+                              style: OdysseyType.sans(
+                                11,
+                                color: AppColors.onInkCard,
+                                weight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(height: 3),
@@ -804,29 +982,30 @@ class _PhotoPin extends StatelessWidget {
                 ),
               ],
             ),
-            Flexible(
-              child: Padding(
-                padding: const EdgeInsets.only(left: 4, top: 48),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style:
-                      OdysseyType.sans(
-                        12,
-                        color: AppColors.ink,
-                        weight: FontWeight.w700,
-                      ).copyWith(
-                        // A halo in the page colour keeps the name
-                        // readable over any tile, light or dark.
-                        shadows: [
-                          Shadow(color: AppColors.background, blurRadius: 4),
-                          Shadow(color: AppColors.background, blurRadius: 8),
-                        ],
-                      ),
+            if (label != null)
+              Flexible(
+                child: Padding(
+                  padding: EdgeInsets.only(left: 4, top: size),
+                  child: Text(
+                    label!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        OdysseyType.sans(
+                          12,
+                          color: AppColors.ink,
+                          weight: FontWeight.w700,
+                        ).copyWith(
+                          // A halo in the page colour keeps the name
+                          // readable over any tile, light or dark.
+                          shadows: [
+                            Shadow(color: AppColors.background, blurRadius: 4),
+                            Shadow(color: AppColors.background, blurRadius: 8),
+                          ],
+                        ),
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),

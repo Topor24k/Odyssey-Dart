@@ -33,6 +33,36 @@ LatLng insideSea(LatLng point) => LatLng(
 /// The Philippines, where new pins start.
 const philippinesCenter = LatLng(12.3, 122.4);
 
+/// Groups [items] that would sit within [radius] pixels of each other at
+/// [zoom], so a zoomed-out map shows one pin per area instead of a pile.
+/// Heavier items (more reactions) are placed first, so each group leads
+/// with its most popular item; the rest follow in their original order.
+List<List<T>> clusterPins<T>(
+  List<T> items, {
+  required LatLng Function(T) point,
+  required int Function(T) weight,
+  required Crs crs,
+  required double zoom,
+  double radius = 56,
+}) {
+  final order = [for (var i = 0; i < items.length; i++) i]
+    ..sort((a, b) {
+      final w = weight(items[b]).compareTo(weight(items[a]));
+      return w != 0 ? w : a.compareTo(b);
+    });
+  final heads = <(Offset, List<T>)>[];
+  for (final i in order) {
+    final at = crs.latLngToOffset(point(items[i]), zoom);
+    final near = heads.where((h) => (h.$1 - at).distance < radius);
+    if (near.isEmpty) {
+      heads.add((at, [items[i]]));
+    } else {
+      near.first.$2.add(items[i]);
+    }
+  }
+  return [for (final h in heads) h.$2];
+}
+
 /// Map or satellite: one choice for every map in the app, remembered on
 /// this phone.
 abstract final class MapLook {

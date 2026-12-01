@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../theme/odyssey_theme.dart';
+import '../../widgets/categories.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/photo.dart';
 import '../../widgets/photo_tools.dart';
@@ -189,6 +190,10 @@ class _Article extends StatelessWidget {
             height: 1.4,
           ),
         ),
+        if (story.categories.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          CategoryTags(story.categories),
+        ],
         const SizedBox(height: 18),
         Row(
           children: [
@@ -265,7 +270,15 @@ class _Article extends StatelessWidget {
           switch (b) {
             TextBlock t => Padding(
               padding: const EdgeInsets.only(bottom: 18),
-              child: EmphasisText(t.text, style: prose),
+              // Full width, so centred, right and justified lines show.
+              child: SizedBox(
+                width: double.infinity,
+                child: EmphasisText(
+                  t.text,
+                  style: prose,
+                  textAlign: textAlignOf(t.align),
+                ),
+              ),
             ),
             ImageBlock i => Padding(
               padding: const EdgeInsets.only(bottom: 22, top: 4),

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../theme/odyssey_theme.dart';
+import '../../widgets/categories.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/photo.dart';
 import '../routes.dart';
@@ -176,6 +177,10 @@ class StoryCard extends StatelessWidget {
                     height: 1.45,
                   ),
                 ),
+                if (story.categories.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  CategoryTags(story.categories, compact: true),
+                ],
               ],
             ),
           ),

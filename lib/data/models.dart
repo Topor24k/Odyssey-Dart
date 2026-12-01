@@ -128,11 +128,66 @@ sealed class Block {
   const Block();
 }
 
-/// A paragraph. `**bold**` and `*italic*` mark emphasis.
+/// How a paragraph lines up across the page.
+enum ParagraphAlign { left, center, right, justify }
+
+/// A paragraph, or a run of paragraphs that line up the same way.
+/// `**bold**` and `*italic*` mark emphasis.
 class TextBlock extends Block {
-  const TextBlock(this.text);
+  const TextBlock(this.text, {this.align = ParagraphAlign.left});
 
   final String text;
+  final ParagraphAlign align;
+}
+
+/// [blocks] with neighbouring paragraphs that line up the same way joined
+/// into one block, so a story is saved as few pieces as it needs.
+List<Block> joinParagraphs(List<Block> blocks) {
+  final out = <Block>[];
+  for (final b in blocks) {
+    final last = out.isEmpty ? null : out.last;
+    if (b is TextBlock && last is TextBlock && last.align == b.align) {
+      out[out.length - 1] = TextBlock(
+        '${last.text}\n\n${b.text}',
+        align: b.align,
+      );
+    } else {
+      out.add(b);
+    }
+  }
+  return out;
+}
+
+/// What a post is about, so readers can tell what's in it at a glance.
+/// [id] is how it's saved.
+enum PostCategory {
+  beach('beach', 'Beach'),
+  islands('island_hopping', 'Island hopping'),
+  mountains('mountains', 'Mountains & hiking'),
+  nature('nature', 'Nature & waterfalls'),
+  diving('diving', 'Diving & snorkelling'),
+  food('food', 'Food & cafés'),
+  culture('culture', 'Culture & history'),
+  city('city', 'City'),
+  festival('festival', 'Festivals'),
+  roadTrip('road_trip', 'Road trip'),
+  stay('stay', 'Stays'),
+  adventure('adventure', 'Adventure');
+
+  const PostCategory(this.id, this.label);
+
+  final String id;
+  final String label;
+
+  /// How many a post can have.
+  static const most = 3;
+
+  static PostCategory? fromId(String id) {
+    for (final c in values) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
 }
 
 /// A photo placed between paragraphs, with an optional caption.
@@ -156,6 +211,7 @@ class Story implements Shareable {
     required this.point,
     required this.createdAt,
     this.collaboratorIds = const [],
+    this.categories = const [],
     this.published = true,
     DateTime? postedAt,
     // A private field can't be a named parameter.
@@ -169,6 +225,9 @@ class Story implements Shareable {
 
   /// Friends who wrote it with the author.
   final List<String> collaboratorIds;
+
+  /// What it's about: beach, food, mountains… up to [PostCategory.most].
+  final List<PostCategory> categories;
   final String title;
 
   /// The line under the title on its card.
@@ -216,6 +275,7 @@ class Story implements Shareable {
     String? place,
     LatLng? point,
     List<String>? collaboratorIds,
+    List<PostCategory>? categories,
     bool? published,
     DateTime? postedAt,
   }) => Story(
@@ -229,6 +289,7 @@ class Story implements Shareable {
     point: point ?? this.point,
     createdAt: createdAt,
     collaboratorIds: collaboratorIds ?? this.collaboratorIds,
+    categories: categories ?? this.categories,
     published: published ?? this.published,
     postedAt: postedAt ?? _postedAt,
   );

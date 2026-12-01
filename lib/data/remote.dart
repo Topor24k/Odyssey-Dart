@@ -467,13 +467,29 @@ class SupabaseRemote implements Remote {
   }
 
   @override
-  Future<void> saveStory(Story s) {
+  Future<void> saveStory(Story s) async {
     final row = _storyRow(s);
-    if (s.authorId == 'me') return _db.from('stories').upsert(row);
+    try {
+      await _writeStory(s, row);
+    } on PostgrestException catch (e) {
+      // Until the categories migration has run there's no such column:
+      // save everything else rather than nothing.
+      if (e.code != 'PGRST204' || !row.containsKey('categories')) rethrow;
+      debugPrint('Stories have no categories column yet; saved without.');
+      row.remove('categories');
+      await _writeStory(s, row);
+    }
+  }
+
+  Future<void> _writeStory(Story s, Map<String, dynamic> row) async {
+    if (s.authorId == 'me') {
+      await _db.from('stories').upsert(row);
+      return;
+    }
     row
       ..remove('author_id')
       ..remove('created_at');
-    return _db.from('stories').update(row).eq('id', s.id);
+    await _db.from('stories').update(row).eq('id', s.id);
   }
 
   Map<String, dynamic> _storyRow(Story s) => {
@@ -483,10 +499,15 @@ class SupabaseRemote implements Remote {
     'title': s.title,
     'subtitle': s.subtitle,
     'cover': s.cover.ref,
+    'categories': [for (final c in s.categories) c.id],
     'blocks': [
       for (final b in s.blocks)
         switch (b) {
-          TextBlock(:final text) => {'type': 'text', 'text': text},
+          TextBlock(:final text, :final align) => {
+            'type': 'text',
+            'text': text,
+            if (align != ParagraphAlign.left) 'align': align.name,
+          },
           ImageBlock(:final photo, :final caption) => {
             'type': 'image',
             'photo': photo.ref,
@@ -730,6 +751,10 @@ class SupabaseRemote implements Remote {
     title: (r['title'] as String?) ?? '',
     subtitle: (r['subtitle'] as String?) ?? '',
     cover: Photo.fromRef(r['cover'] as String?),
+    categories: [
+      for (final id in (r['categories'] as List? ?? const []))
+        ?PostCategory.fromId(id as String),
+    ],
     blocks: [
       for (final b in (r['blocks'] as List? ?? const []))
         if ((b as Map)['type'] == 'image')
@@ -738,7 +763,12 @@ class SupabaseRemote implements Remote {
             caption: (b['caption'] as String?) ?? '',
           )
         else
-          TextBlock((b['text'] as String?) ?? ''),
+          TextBlock(
+            (b['text'] as String?) ?? '',
+            align:
+                ParagraphAlign.values.asNameMap()[b['align']] ??
+                ParagraphAlign.left,
+          ),
     ],
     place: (r['place'] as String?) ?? '',
     point: LatLng((r['lat'] as num).toDouble(), (r['lng'] as num).toDouble()),

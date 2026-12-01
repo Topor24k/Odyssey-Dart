@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart' show Epsg3857;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -19,6 +20,7 @@ import 'package:odyssey/data/remote.dart';
 import 'package:odyssey/theme/odyssey_theme.dart';
 import 'package:odyssey/widgets/kit.dart';
 import 'package:odyssey/widgets/logo.dart';
+import 'package:odyssey/widgets/map_bits.dart';
 import 'package:odyssey/widgets/photo.dart';
 import 'package:odyssey/widgets/rich_text.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -30,6 +32,7 @@ void main() {
   AppStore.instance.remote = OfflineRemote();
 
   placeSearchTests();
+  writingAndMapTests();
 
   group('Email', () {
     test('accepts well-formed addresses', () {
@@ -1309,6 +1312,103 @@ void placeSearchTests() {
       });
       expect(await PlaceSearch.find(' S '), isEmpty);
       expect(calls, 0);
+    });
+  });
+}
+
+void writingAndMapTests() {
+  group('Lining up paragraphs', () {
+    test('a paragraph is split out from its neighbours', () {
+      const text = 'First one.\n\nSecond one.\n\nThird one.';
+      final parts = splitParagraph(text, text.indexOf('Second') + 3);
+      expect(parts.before, 'First one.');
+      expect(parts.current, 'Second one.');
+      expect(parts.after, 'Third one.');
+    });
+
+    test('a single paragraph has nothing before or after', () {
+      final parts = splitParagraph('Only one.', 4);
+      expect(parts.before, isEmpty);
+      expect(parts.current, 'Only one.');
+      expect(parts.after, isEmpty);
+    });
+
+    test('neighbours that line up the same way are saved together', () {
+      final photo = ImageBlock(Photos.coverFor('x'));
+      final joined = joinParagraphs([
+        const TextBlock('A'),
+        const TextBlock('B'),
+        const TextBlock('C', align: ParagraphAlign.center),
+        photo,
+        const TextBlock('D', align: ParagraphAlign.justify),
+        const TextBlock('E', align: ParagraphAlign.justify),
+      ]);
+      expect(joined, hasLength(4));
+      expect((joined[0] as TextBlock).text, 'A\n\nB');
+      expect((joined[1] as TextBlock).align, ParagraphAlign.center);
+      expect(joined[2], same(photo));
+      expect((joined[3] as TextBlock).text, 'D\n\nE');
+      expect((joined[3] as TextBlock).align, ParagraphAlign.justify);
+    });
+
+    test('alignment maps to how text is drawn', () {
+      expect(textAlignOf(ParagraphAlign.justify), TextAlign.justify);
+      expect(textAlignOf(ParagraphAlign.center), TextAlign.center);
+      expect(const TextBlock('x').align, ParagraphAlign.left);
+    });
+  });
+
+  group('Categories', () {
+    test('each is saved by its id and read back', () {
+      for (final c in PostCategory.values) {
+        expect(PostCategory.fromId(c.id), c);
+      }
+      expect(PostCategory.fromId('nonsense'), isNull);
+      expect(PostCategory.most, 3);
+    });
+
+    test('a story keeps its categories through a copy', () {
+      final s = Story(
+        id: 's-cat',
+        authorId: 'me',
+        title: 'Coron',
+        subtitle: 'Lagoons',
+        cover: Photos.coverFor('Coron'),
+        blocks: const [TextBlock('Blue.')],
+        place: 'Coron',
+        point: const LatLng(11.95, 120.22),
+        createdAt: DateTime(2026, 12, 1),
+        categories: const [PostCategory.beach, PostCategory.islands],
+      );
+      expect(s.copyWith(title: 'Coron again').categories, [
+        PostCategory.beach,
+        PostCategory.islands,
+      ]);
+    });
+  });
+
+  group('Map pins', () {
+    // Kiltepan Peak and Batad are about 15 km apart; Coron is far away.
+    const kiltepan = (LatLng(17.08, 120.92), 2);
+    const batad = (LatLng(16.93, 121.06), 9);
+    const coron = (LatLng(11.95, 120.22), 0);
+    List<List<(LatLng, int)>> at(double zoom) => clusterPins(
+      [kiltepan, batad, coron],
+      point: (p) => p.$1,
+      weight: (p) => p.$2,
+      crs: const Epsg3857(),
+      zoom: zoom,
+    );
+
+    test('zoomed out, nearby pins gather and the popular one leads', () {
+      final groups = at(5);
+      expect(groups, hasLength(2));
+      expect(groups.first, [batad, kiltepan]);
+      expect(groups.last, [coron]);
+    });
+
+    test('zoomed in, every pin stands alone', () {
+      expect(at(12), hasLength(3));
     });
   });
 }

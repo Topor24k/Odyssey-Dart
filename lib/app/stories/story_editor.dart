@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 import '../../data/app_store.dart';
 import '../../data/models.dart';
 import '../../theme/odyssey_theme.dart';
+import '../../widgets/categories.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/photo.dart';
 import '../../widgets/photo_tools.dart';
@@ -42,11 +43,12 @@ sealed class _Draft {
 }
 
 class _TextDraft extends _Draft {
-  _TextDraft([String text = ''])
+  _TextDraft([String text = '', this.align = ParagraphAlign.left])
     : controller = EmphasisController(text: text),
       focus = FocusNode();
   final EmphasisController controller;
   final FocusNode focus;
+  ParagraphAlign align;
 }
 
 class _ImageDraft extends _Draft {
@@ -57,8 +59,9 @@ class _ImageDraft extends _Draft {
 }
 
 /// Write a story like an article: a cover, a title and subtitle for its
-/// card, and a body where photos can go between any paragraphs. Select
-/// words to make them **bold** or *italic*.
+/// card, what it's about, and a body where photos can go between any
+/// paragraphs. Select words to make them **bold** or *italic*; line any
+/// paragraph up left, centre, right or justified.
 class StoryEditor extends StatefulWidget {
   const StoryEditor({super.key, this.story, this.place})
     : assert(story != null || place != null);
@@ -80,6 +83,7 @@ class _StoryEditorState extends State<StoryEditor> {
   late String _place = widget.story?.place ?? widget.place!.name;
   late LatLng _point = widget.story?.point ?? widget.place!.point;
   late List<String> _with = [...?widget.story?.collaboratorIds];
+  late List<PostCategory> _categories = [...?widget.story?.categories];
   late final List<_Draft> _blocks = _initialBlocks();
   int _focused = 0;
   bool _dirty = false;
@@ -92,7 +96,7 @@ class _StoryEditorState extends State<StoryEditor> {
       if (story != null)
         for (final b in story.blocks)
           switch (b) {
-            TextBlock t => _TextDraft(t.text),
+            TextBlock t => _TextDraft(t.text, t.align),
             ImageBlock i => _ImageDraft(i.photo, i.caption),
           },
     ];
@@ -153,6 +157,7 @@ class _StoryEditorState extends State<StoryEditor> {
     if (_cover == null) 'a cover photo',
     if (_title.text.trim().isEmpty) 'a title',
     if (_subtitle.text.trim().isEmpty) 'a subtitle',
+    if (_categories.isEmpty) 'a category',
     if (!_hasText) 'some writing',
   ];
 
@@ -175,6 +180,57 @@ class _StoryEditorState extends State<StoryEditor> {
     t.focus.requestFocus();
   }
 
+  /// The next way of lining up the paragraph the cursor is in: left,
+  /// centre, right, justified, then left again. When that paragraph shares
+  /// its field with others, it's split out so only it changes.
+  void _align() {
+    final t = _focusedText;
+    if (t == null) {
+      toast(context, 'Tap into a paragraph first.');
+      return;
+    }
+    HapticFeedback.selectionClick();
+    final next = ParagraphAlign
+        .values[(t.align.index + 1) % ParagraphAlign.values.length];
+    final text = t.controller.text;
+    final sel = t.controller.selection;
+    final parts = splitParagraph(text, sel.isValid ? sel.start : text.length);
+    if (parts.before.isEmpty && parts.after.isEmpty) {
+      setState(() {
+        t.align = next;
+        _dirty = true;
+      });
+      t.focus.requestFocus();
+      return;
+    }
+    final mid = _TextDraft(parts.current, next);
+    setState(() {
+      final at = _blocks.indexOf(t);
+      final pieces = <_TextDraft>[
+        if (parts.before.isNotEmpty) _TextDraft(parts.before, t.align),
+        mid,
+        if (parts.after.isNotEmpty) _TextDraft(parts.after, t.align),
+      ];
+      _blocks
+        ..removeAt(at)
+        ..insertAll(at, pieces);
+      for (final b in pieces) {
+        _watch(b);
+      }
+      _focused = _blocks.indexOf(mid);
+      _dirty = true;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      t.controller.dispose();
+      t.focus.dispose();
+      if (!mounted) return;
+      mid.focus.requestFocus();
+      mid.controller.selection = TextSelection.collapsed(
+        offset: mid.controller.text.length,
+      );
+    });
+  }
+
   /// Puts photos where the cursor is, splitting the paragraph in two.
   Future<void> _insertPhotos() async {
     final chosen = await showPhotoChooser(context, multiple: true);
@@ -191,7 +247,7 @@ class _StoryEditorState extends State<StoryEditor> {
         final before = text.substring(0, cursor).trimRight();
         final after = text.substring(cursor).trimLeft();
         current.controller.text = before;
-        final rest = _TextDraft(after);
+        final rest = _TextDraft(after, current.align);
         inserted.add(rest);
         _blocks.insertAll(at + 1, inserted);
         if (before.isEmpty && at > 0) {
@@ -289,16 +345,19 @@ class _StoryEditorState extends State<StoryEditor> {
 
   // Saving ───────────────────────────────────────────────────────────────
 
-  List<Block> _body() => [
-    for (final b in _blocks)
-      switch (b) {
-        _TextDraft t when t.controller.text.trim().isNotEmpty => TextBlock(
-          t.controller.text.trim(),
-        ),
-        _ImageDraft i => ImageBlock(i.photo, caption: i.caption.text.trim()),
-        _ => null,
-      },
-  ].nonNulls.toList();
+  List<Block> _body() => joinParagraphs(
+    [
+      for (final b in _blocks)
+        switch (b) {
+          _TextDraft t when t.controller.text.trim().isNotEmpty => TextBlock(
+            t.controller.text.trim(),
+            align: t.align,
+          ),
+          _ImageDraft i => ImageBlock(i.photo, caption: i.caption.text.trim()),
+          _ => null,
+        },
+    ].nonNulls.toList(),
+  );
 
   void _save({required bool publish}) {
     final existing = widget.story;
@@ -308,6 +367,7 @@ class _StoryEditorState extends State<StoryEditor> {
       id: existing?.id ?? _store.newId('s'),
       authorId: existing?.authorId ?? 'me',
       collaboratorIds: _with,
+      categories: _categories,
       title: title.isEmpty ? 'Untitled story' : title,
       subtitle: _subtitle.text.trim(),
       cover: _cover ?? Photos.coverFor(title),
@@ -449,6 +509,19 @@ class _StoryEditorState extends State<StoryEditor> {
                     ),
                     decoration: _bare('One line on what the story is about'),
                   ),
+                  const SizedBox(height: 16),
+                  _Label(
+                    'What\'s it about? Pick up to ${PostCategory.most}',
+                    required: true,
+                  ),
+                  const SizedBox(height: 8),
+                  CategoryPicker(
+                    selected: _categories,
+                    onChanged: (v) => setState(() {
+                      _categories = v;
+                      _dirty = true;
+                    }),
+                  ),
                   const Divider(height: 32),
                   _Label('Your story', required: true),
                   const SizedBox(height: 4),
@@ -460,6 +533,7 @@ class _StoryEditorState extends State<StoryEditor> {
                         focusNode: t.focus,
                         maxLines: null,
                         minLines: _blocks.length == 1 ? 6 : 2,
+                        textAlign: textAlignOf(t.align),
                         textCapitalization: TextCapitalization.sentences,
                         style: OdysseyType.display(
                           19,
@@ -499,8 +573,10 @@ class _StoryEditorState extends State<StoryEditor> {
             ),
             _Toolbar(
               enabled: _focusedText != null,
+              align: _focusedText?.align ?? ParagraphAlign.left,
               onBold: () => _format('**'),
               onItalic: () => _format('*'),
+              onAlign: _align,
               onPhoto: _insertPhotos,
             ),
           ],
@@ -833,48 +909,68 @@ class _Missing extends StatelessWidget {
   }
 }
 
-/// Bold, italic and photo, kept just above the keyboard.
+/// Bold, italic, alignment and photo, kept just above the keyboard.
 class _Toolbar extends StatelessWidget {
   const _Toolbar({
     required this.enabled,
+    required this.align,
     required this.onBold,
     required this.onItalic,
+    required this.onAlign,
     required this.onPhoto,
   });
 
   final bool enabled;
+
+  /// How the paragraph with the cursor lines up; tapping Align moves on.
+  final ParagraphAlign align;
   final VoidCallback onBold;
   final VoidCallback onItalic;
+  final VoidCallback onAlign;
   final VoidCallback onPhoto;
+
+  static const _alignIcons = {
+    ParagraphAlign.left: Icons.format_align_left_rounded,
+    ParagraphAlign.center: Icons.format_align_center_rounded,
+    ParagraphAlign.right: Icons.format_align_right_rounded,
+    ParagraphAlign.justify: Icons.format_align_justify_rounded,
+  };
+  static const _alignNames = {
+    ParagraphAlign.left: 'Left',
+    ParagraphAlign.center: 'Center',
+    ParagraphAlign.right: 'Right',
+    ParagraphAlign.justify: 'Justify',
+  };
 
   @override
   Widget build(BuildContext context) {
-    Widget tool(Widget icon, String label, VoidCallback onTap) => Expanded(
-      child: Tooltip(
-        message: label,
-        child: InkWell(
-          onTap: onTap,
-          child: SizedBox(
-            height: 52,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                icon,
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: OdysseyType.sans(
-                    13,
-                    color: AppColors.ink,
-                    weight: FontWeight.w600,
-                  ),
+    Widget tool(Widget icon, String label, VoidCallback onTap, {String? tip}) =>
+        Expanded(
+          child: Tooltip(
+            message: tip ?? label,
+            child: InkWell(
+              onTap: onTap,
+              child: SizedBox(
+                height: 52,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    icon,
+                    const SizedBox(width: 6),
+                    Text(
+                      label,
+                      style: OdysseyType.sans(
+                        13,
+                        color: AppColors.ink,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
-        ),
-      ),
-    );
+        );
     return Material(
       color: AppColors.card,
       child: SafeArea(
@@ -896,9 +992,18 @@ class _Toolbar extends StatelessWidget {
                 onItalic,
               ),
               tool(
+                Icon(_alignIcons[align], color: AppColors.ink),
+                _alignNames[align]!,
+                onAlign,
+                tip:
+                    'Line up the paragraph: ${_alignNames[align]}. Tap to '
+                    'change.',
+              ),
+              tool(
                 Icon(Icons.add_photo_alternate_outlined, color: AppColors.ink),
-                'Photo here',
+                'Photo',
                 onPhoto,
+                tip: 'Put a photo where the cursor is',
               ),
             ],
           ),

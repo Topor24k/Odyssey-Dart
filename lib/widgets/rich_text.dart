@@ -1,6 +1,47 @@
 import 'package:flutter/material.dart';
 
+import '../data/models.dart';
 import '../theme/odyssey_theme.dart';
+
+/// The Flutter alignment for a paragraph's.
+TextAlign textAlignOf(ParagraphAlign align) => switch (align) {
+  ParagraphAlign.left => TextAlign.left,
+  ParagraphAlign.center => TextAlign.center,
+  ParagraphAlign.right => TextAlign.right,
+  ParagraphAlign.justify => TextAlign.justify,
+};
+
+/// Paragraphs are separated by a blank line.
+final _paragraphBreak = RegExp(r'\n\s*\n');
+
+/// Splits [text] around the paragraph that holds [offset]: the paragraphs
+/// before it, that paragraph, and the paragraphs after it — so one
+/// paragraph can be lined up differently from its neighbours.
+({String before, String current, String after}) splitParagraph(
+  String text,
+  int offset,
+) {
+  final at = offset.clamp(0, text.length);
+  var start = 0;
+  var end = text.length;
+  for (final m in _paragraphBreak.allMatches(text)) {
+    if (m.end <= at) {
+      start = m.end;
+    } else if (m.start >= at) {
+      end = m.start;
+      break;
+    } else {
+      // The cursor is in the blank line itself: take the next paragraph.
+      start = m.end;
+    }
+  }
+  if (end < start) end = text.length;
+  return (
+    before: text.substring(0, start).trimRight(),
+    current: text.substring(start, end).trim(),
+    after: text.substring(end).trimLeft(),
+  );
+}
 
 /// `**bold**` and `*italic*` runs in a paragraph.
 final _emphasis = RegExp(r'\*\*([^*]+)\*\*|\*([^*]+)\*');
@@ -36,16 +77,19 @@ class EmphasisText extends StatelessWidget {
     super.key,
     required this.style,
     this.maxLines,
+    this.textAlign,
   });
 
   final String text;
   final TextStyle style;
   final int? maxLines;
+  final TextAlign? textAlign;
 
   @override
   Widget build(BuildContext context) {
     return Text.rich(
       TextSpan(style: style, children: emphasisSpans(text, style)),
+      textAlign: textAlign,
       maxLines: maxLines,
       overflow: maxLines == null ? null : TextOverflow.ellipsis,
     );
