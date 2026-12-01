@@ -14,8 +14,8 @@ class PhPlace {
 }
 
 /// The PSA's list of regions, provinces, cities and municipalities, and
-/// barangays (assets/data/ph_places.json, built by
-/// tool/data/build_ph_places.py). Loaded once, off the main thread.
+/// barangays (assets/data/ph_places.json). Loaded once, off the main
+/// thread.
 class PhPlaces {
   PhPlaces._(this._data);
 

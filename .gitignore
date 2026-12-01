@@ -4,6 +4,8 @@
 *.pyc
 *.swp
 .DS_Store
+Thumbs.db
+desktop.ini
 .atom/
 .build/
 .buildlog/
@@ -46,3 +48,56 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Secrets: signing keys and local environment files
+key.properties
+**/*.jks
+**/*.keystore
+.env
+.env.*
+
+# Supabase CLI local state (the migrations folder is kept)
+supabase/.temp/
+supabase/.branches/
+
+# AI assistant files
+.claude/
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.cursor/
+.cursorrules
+.windsurfrules
+.aider*
+.continue/
+.github/copilot-instructions.md
+
+# Not part of the app: documents, marketing and media
+*.doc
+*.docx
+*.pdf
+*.ppt
+*.pptx
+*.xls
+*.xlsx
+*.mp4
+*.mov
+*.m4v
+*.webm
+*.avi
+*.mkv
+/*.png
+/*.jpg
+/*.jpeg
+/*.gif
+/*.webp
+/*.wav
+/*.mp3
+/marketing/
+/screenshots/
+/docs/
+/DOCUMENTATION_*.md
+/Campana_Lab2_Supabase/
+
+# Helper scripts for promo videos, music, icons and data (not needed to run)
+/tool/
