@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/offline_place.dart';
+import 'map_style.dart';
 
 class OfflineSearchResults extends StatelessWidget {
   const OfflineSearchResults({
@@ -13,10 +14,8 @@ class OfflineSearchResults extends StatelessWidget {
   final String? message;
 
   @override
-  Widget build(BuildContext context) => Material(
-    elevation: 3,
-    borderRadius: BorderRadius.circular(20),
-    clipBehavior: Clip.antiAlias,
+  Widget build(BuildContext context) => MapSurface(
+    radius: 20,
     child: ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.sizeOf(context).height * 0.32,
@@ -26,7 +25,8 @@ class OfflineSearchResults extends StatelessWidget {
               padding: const EdgeInsets.all(16),
               child: Text(
                 message ??
-                    'No matches in this offline pack. Tap the map to pin a place.',
+                    'No places match. Check the spelling, try a nearby town, '
+                        'or press and hold the map to save a spot.',
               ),
             )
           : ListView.builder(

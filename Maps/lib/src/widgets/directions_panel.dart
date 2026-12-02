@@ -6,6 +6,7 @@ import '../services/route_planner.dart';
 import 'route_actions.dart';
 import 'route_endpoint_fields.dart';
 import 'route_summary.dart';
+import 'map_style.dart';
 
 class DirectionsPanel extends StatelessWidget {
   const DirectionsPanel({super.key, required this.planner, required this.data});
@@ -25,14 +26,8 @@ class DirectionsPanel extends StatelessWidget {
     final onlineConfigured = planner.onlineRoutingConfigured;
     final onlineActive = onlineConfigured && MapConfig.networkEnabled;
 
-    return Material(
-      color: cs.surface,
-      elevation: 4,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: BorderSide(color: cs.outlineVariant),
-      ),
-      clipBehavior: Clip.antiAlias,
+    return MapSurface(
+      radius: 22,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -241,10 +236,7 @@ class _NoticeBox extends StatelessWidget {
         Icon(icon, size: 18),
         const SizedBox(width: 8),
         Expanded(
-          child: Text(
-            text,
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+          child: Text(text, style: Theme.of(context).textTheme.bodySmall),
         ),
       ],
     ),
@@ -273,9 +265,7 @@ class _CoverageRow extends StatelessWidget {
               ),
             ),
           ),
-          Expanded(
-            child: Text(value, style: theme.textTheme.bodySmall),
-          ),
+          Expanded(child: Text(value, style: theme.textTheme.bodySmall)),
         ],
       ),
     );

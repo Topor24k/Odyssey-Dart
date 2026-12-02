@@ -5,6 +5,7 @@ import '../services/offline_place_index.dart';
 import 'search_results.dart';
 import 'search_filters.dart';
 import 'place_search_field.dart';
+import 'map_style.dart';
 
 class OfflineSearch extends StatefulWidget {
   const OfflineSearch({
@@ -90,15 +91,8 @@ class _OfflineSearchState extends State<OfflineSearch> {
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Material(
-        color: Theme.of(context).brightness == Brightness.light
-            ? Colors.white.withValues(alpha: 0.96)
-            : Theme.of(context).colorScheme.surface.withValues(alpha: 0.96),
-        elevation: 2,
-        shape: StadiumBorder(
-          side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-        ),
-        clipBehavior: Clip.antiAlias,
+      MapSurface(
+        radius: 99,
         child: Row(
           children: [
             Expanded(

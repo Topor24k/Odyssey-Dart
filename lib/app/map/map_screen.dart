@@ -6,15 +6,18 @@ import 'package:odyssey_map/odyssey_map.dart' show OdysseyMapScreen;
 
 import '../../data/app_store.dart';
 import '../../data/models.dart';
+import '../../data/place_search.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/map_bits.dart';
 import '../../widgets/motion.dart';
 import '../../widgets/photo.dart';
+import '../../widgets/place_search_bar.dart';
 import '../../widgets/ui.dart';
 import '../app_shell.dart';
 import '../plans/plan_screen.dart' show showNewPlan;
 import '../routes.dart';
+import '../shared/pin_place_screen.dart' show PinnedPlace;
 import '../stories/story_editor.dart';
 
 /// One map everyone shares: stories pinned where they happened, and plans
@@ -55,10 +58,22 @@ class _MapScreenState extends State<MapScreen> {
   /// Directions are open: the cards and filters step aside for them.
   bool _routing = false;
 
+  /// Placing a new story's pin, right here on the map.
+  bool _pinning = false;
+  LatLng? _pin;
+  final _pinName = TextEditingController();
+
+  /// Looking up the pin's place name; and whether it was typed instead.
+  bool _naming = false;
+  bool _nameTyped = false;
+  int _nameTicket = 0;
+
   @override
   void initState() {
     super.initState();
     _store.mapFocus.addListener(_focusRequested);
+    _store.pinRequested.addListener(_pinRequested);
+    _pinName.addListener(_onPinNameChanged);
   }
 
   @override
@@ -71,6 +86,8 @@ class _MapScreenState extends State<MapScreen> {
   @override
   void dispose() {
     _store.mapFocus.removeListener(_focusRequested);
+    _store.pinRequested.removeListener(_pinRequested);
+    _pinName.dispose();
     _map.dispose();
     _cards.dispose();
     super.dispose();
@@ -79,6 +96,86 @@ class _MapScreenState extends State<MapScreen> {
   void _onMapReady() {
     _mapReady = true;
     _focusRequested();
+    _pinRequested();
+  }
+
+  // Pinning a new story ─────────────────────────────────────────────────
+
+  /// Someone started a story (here, from Home, or from the dock).
+  void _pinRequested() {
+    if (!_store.pinRequested.value || !widget.active || !_mapReady) return;
+    _store.pinRequested.value = false;
+    _startPinning();
+  }
+
+  /// Drops a pin in the middle of what you're looking at, straight away.
+  /// Tap anywhere to move it; the place name fills itself in.
+  void _startPinning() {
+    if (_pinning) return;
+    HapticFeedback.lightImpact();
+    setState(() {
+      _pinning = true;
+      _pin = insideSea(_map.camera.center);
+      _nameTyped = false;
+      _pinName.clear();
+    });
+    HideDockNotification(true).dispatch(context);
+    _nameThePin();
+  }
+
+  void _movePin(LatLng point) {
+    HapticFeedback.selectionClick();
+    setState(() => _pin = point);
+    if (!_nameTyped) _nameThePin();
+  }
+
+  /// A searched place: the pin goes there, named after it.
+  void _pinFound(PlaceResult place) {
+    setState(() {
+      _pin = place.point;
+      _nameTyped = true;
+      _pinName.text = place.name;
+    });
+    _map.move(place.point, place.zoom);
+  }
+
+  Future<void> _nameThePin() async {
+    final point = _pin;
+    if (point == null) return;
+    final ticket = ++_nameTicket;
+    setState(() => _naming = true);
+    final name = await PlaceSearch.nameAt(point);
+    if (!mounted || ticket != _nameTicket || !_pinning) return;
+    setState(() {
+      _naming = false;
+      if (!_nameTyped && name != null) {
+        _pinName.text = name;
+        _nameTyped = false;
+      }
+    });
+  }
+
+  void _onPinNameChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Leaves pinning; the map stays where it was.
+  void _stopPinning() {
+    _nameTicket++;
+    setState(() {
+      _pinning = false;
+      _pin = null;
+      _naming = false;
+    });
+    HideDockNotification(false).dispatch(context);
+  }
+
+  Future<void> _continueToWriting() async {
+    final point = _pin;
+    final name = _pinName.text.trim();
+    if (point == null || name.isEmpty) return;
+    _stopPinning();
+    await writeStoryAt(context, PinnedPlace(point, name));
   }
 
   /// Whether a post by these people passes the Everyone / Friends / Yours
@@ -212,219 +309,268 @@ class _MapScreenState extends State<MapScreen> {
         // above the cards, and the map's info button just above those.
         final cardBottom = navClearance(context) - 12;
         final infoBottom = cardBottom + _cardHeight + 8 + _filterHeight + 10;
-        return Stack(
-          children: [
-            OdysseyMapScreen(
-              mapController: _map,
-              active: widget.active,
-              onMapReady: _onMapReady,
-              onDirectionsChanged: (open) {
-                if (!mounted) return;
-                setState(() => _routing = open);
-                // The directions panel needs the bottom of the screen too.
-                HideDockNotification(open).dispatch(context);
-              },
-              theme: Theme.of(context),
-              controlsTop: top + 12,
-              attributionBottom: infoBottom,
-              layers: [
-                if (selectedPlan != null)
-                  PolylineLayer(
-                    polylines: [
-                      Polyline(
-                        points: [for (final s in selectedPlan.stops) s.point],
-                        strokeWidth: 3.5,
-                        color: AppColors.ink,
-                      ),
-                    ],
-                  ),
-                if (_mode == 0)
-                  _PinLayer(
-                    items: [
-                      for (var i = 0; i < stories.length; i++)
-                        _PinItem(
-                          index: i,
-                          point: stories[i].point,
-                          photo: stories[i].cover,
-                          label: stories[i].place.split(',').first,
-                          mine: stories[i].writerIds.contains('me'),
-                          weight: _store.totalReactions(stories[i].id),
-                          semantics: 'Story: ${stories[i].title}',
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () {
+              if (_pinning) _stopPinning();
+            },
+          },
+          child: Stack(
+            children: [
+              OdysseyMapScreen(
+                mapController: _map,
+                active: widget.active,
+                chrome: !_pinning,
+                onTap: _pinning ? _movePin : null,
+                onMapReady: _onMapReady,
+                onDirectionsChanged: (open) {
+                  if (!mounted) return;
+                  setState(() => _routing = open);
+                  // The directions panel needs the bottom of the screen too.
+                  HideDockNotification(open).dispatch(context);
+                },
+                theme: Theme.of(context),
+                controlsTop: top + 12,
+                attributionBottom: infoBottom,
+                layers: [
+                  if (selectedPlan != null && !_pinning)
+                    PolylineLayer(
+                      polylines: [
+                        Polyline(
+                          points: [for (final s in selectedPlan.stops) s.point],
+                          strokeWidth: 3.5,
+                          color: AppColors.ink,
                         ),
-                    ],
-                    selected: stories.isEmpty ? null : index,
-                    onSelect: (i) => _select(i, fromMap: true),
-                    onZoomInto: _zoomInto,
-                  )
-                else ...[
-                  if (selectedPlan != null)
-                    MarkerLayer(
-                      markers: [
-                        for (var i = 0; i < selectedPlan.stops.length; i++)
-                          Marker(
-                            point: selectedPlan.stops[i].point,
-                            width: 30,
-                            height: 30,
-                            child: StopPin(number: i + 1),
-                          ),
                       ],
                     ),
-                  _PinLayer(
-                    items: [
-                      for (var i = 0; i < plans.length; i++)
-                        if (i != index)
+                  if (_pinning)
+                    ...[]
+                  else if (_mode == 0)
+                    _PinLayer(
+                      items: [
+                        for (var i = 0; i < stories.length; i++)
                           _PinItem(
                             index: i,
-                            point: plans[i].stops.first.point,
-                            photo: plans[i].cover,
-                            label: plans[i].title,
-                            mine: plans[i].authorId == 'me',
-                            weight: _store.totalReactions(plans[i].id),
-                            semantics: 'Plan: ${plans[i].title}',
+                            point: stories[i].point,
+                            photo: stories[i].cover,
+                            label: stories[i].place.split(',').first,
+                            mine: stories[i].writerIds.contains('me'),
+                            weight: _store.totalReactions(stories[i].id),
+                            semantics: 'Story: ${stories[i].title}',
                           ),
-                    ],
-                    selected: null,
-                    onSelect: (i) => _select(i, fromMap: true),
-                    onZoomInto: _zoomInto,
-                  ),
-                ],
-              ],
-            ),
-            // A soft wash behind the status bar, so its icons read
-            // over any part of the map. It fades out above the search.
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              height: top + 10,
-              child: IgnorePointer(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      stops: const [0.6, 1],
-                      colors: [
-                        AppColors.background.withValues(alpha: 0.75),
-                        AppColors.background.withValues(alpha: 0),
+                      ],
+                      selected: stories.isEmpty ? null : index,
+                      onSelect: (i) => _select(i, fromMap: true),
+                      onZoomInto: _zoomInto,
+                    )
+                  else ...[
+                    if (selectedPlan != null)
+                      MarkerLayer(
+                        markers: [
+                          for (var i = 0; i < selectedPlan.stops.length; i++)
+                            Marker(
+                              point: selectedPlan.stops[i].point,
+                              width: 30,
+                              height: 30,
+                              child: StopPin(number: i + 1),
+                            ),
+                        ],
+                      ),
+                    _PinLayer(
+                      items: [
+                        for (var i = 0; i < plans.length; i++)
+                          if (i != index)
+                            _PinItem(
+                              index: i,
+                              point: plans[i].stops.first.point,
+                              photo: plans[i].cover,
+                              label: plans[i].title,
+                              mine: plans[i].authorId == 'me',
+                              weight: _store.totalReactions(plans[i].id),
+                              semantics: 'Plan: ${plans[i].title}',
+                            ),
+                      ],
+                      selected: null,
+                      onSelect: (i) => _select(i, fromMap: true),
+                      onZoomInto: _zoomInto,
+                    ),
+                  ],
+                  if (_pinning && _pin != null)
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: _pin!,
+                          width: 56,
+                          height: 56,
+                          alignment: Alignment.topCenter,
+                          child: _StoryPin(key: ValueKey(_pin)),
+                        ),
                       ],
                     ),
-                  ),
-                ),
+                ],
               ),
-            ),
-            // Pin a place, beside the map's search.
-            Positioned(
-              right: 16,
-              top: top + 12,
-              child: _PinButton(onTap: () => startStory(context)),
-            ),
-            // Stories or plans, and whose, right above the cards they
-            // filter. Directions take this space while they're open.
-            if (widget.active && !_routing)
+              // A soft wash behind the status bar, so its icons read
+              // over any part of the map. It fades out above the search.
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: cardBottom,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      height: _filterHeight,
-                      child: SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        child: Row(
-                          children: [
-                            Semantics(
-                              container: true,
-                              label: 'Show on the map',
-                              child: DecoratedBox(
-                                decoration: ShapeDecoration(
-                                  shape: const StadiumBorder(),
-                                  shadows: AppShadow.e1,
-                                ),
-                                child: SizedBox(
-                                  width: 240,
-                                  child: SegmentedControl(
-                                    options: [
-                                      'Stories · ${stories.length}',
-                                      'Plans · ${plans.length}',
-                                    ],
-                                    selected: _mode,
-                                    onChanged: _setMode,
+                top: 0,
+                height: top + 10,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const [0.6, 1],
+                        colors: [
+                          AppColors.background.withValues(alpha: 0.75),
+                          AppColors.background.withValues(alpha: 0),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              // Pin a story: the map's one main action, by the thumb.
+              if (widget.active && !_routing && !_pinning)
+                Positioned(
+                  right: 16,
+                  bottom: infoBottom - 4,
+                  child: _PinStoryButton(onTap: _startPinning),
+                ),
+              if (_pinning) ...[
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  top: top + 12,
+                  child: _PinningTop(
+                    near: () => _pin ?? _map.camera.center,
+                    onFound: _pinFound,
+                    onCancel: _stopPinning,
+                  ),
+                ),
+                Positioned(
+                  left: 16,
+                  right: 16,
+                  bottom: MediaQuery.paddingOf(context).bottom + 16,
+                  child: _PinningCard(
+                    name: _pinName,
+                    naming: _naming,
+                    onTyped: () => _nameTyped = true,
+                    onCancel: _stopPinning,
+                    onContinue: _continueToWriting,
+                  ),
+                ),
+              ],
+              // Stories or plans, and whose, right above the cards they
+              // filter. Directions and pinning take this space instead.
+              if (widget.active && !_routing && !_pinning)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: cardBottom,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      SizedBox(
+                        height: _filterHeight,
+                        child: SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: Row(
+                            children: [
+                              Semantics(
+                                container: true,
+                                label: 'Show on the map',
+                                child: DecoratedBox(
+                                  decoration: ShapeDecoration(
+                                    shape: const StadiumBorder(),
+                                    shadows: AppShadow.e1,
+                                  ),
+                                  child: SizedBox(
+                                    width: 200,
+                                    child: SegmentedControl(
+                                      options: [
+                                        'Stories · ${stories.length}',
+                                        'Plans · ${plans.length}',
+                                      ],
+                                      selected: _mode,
+                                      onChanged: _setMode,
+                                    ),
                                   ),
                                 ),
                               ),
-                            ),
-                            const SizedBox(width: 8),
-                            _WhoChips(selected: _who, onChanged: _setWho),
-                          ],
+                              const SizedBox(width: 8),
+                              _WhoMenu(selected: _who, onChanged: _setWho),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: _cardHeight,
-                      child: _count == 0
-                          ? Align(
-                              alignment: Alignment.bottomCenter,
-                              child: _EmptyCard(
-                                mode: _mode,
-                                who: _who,
-                                onShowEveryone: () => _setWho(0),
-                                onPin: () => startStory(context),
-                                onPlan: () => showNewPlan(context),
-                              ),
-                            )
-                          : PageView.builder(
-                              controller: _cards,
-                              itemCount: _count,
-                              onPageChanged: _select,
-                              itemBuilder: (context, i) => Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: _cardHeight,
+                        child: _count == 0
+                            ? Align(
+                                alignment: Alignment.bottomCenter,
+                                child: _EmptyCard(
+                                  mode: _mode,
+                                  who: _who,
+                                  onShowEveryone: () => _setWho(0),
+                                  onPin: _startPinning,
+                                  onPlan: () => showNewPlan(context),
                                 ),
-                                child: _mode == 0
-                                    ? _MapCard(
-                                        photo: stories[i].cover,
-                                        title: stories[i].title,
-                                        line:
-                                            '${stories[i].place} · '
-                                            '${_store.person(stories[i].authorId).firstName}',
-                                        kind: stories[i].categories.isEmpty
-                                            ? 'Story'
-                                            : 'Story · ${stories[i].categories.first.label}',
-                                        onTap: () =>
-                                            openStory(context, stories[i].id),
-                                      )
-                                    : _MapCard(
-                                        photo: plans[i].cover,
-                                        title: plans[i].title,
-                                        line:
-                                            '${plans[i].days.length} days · '
-                                            '${plans[i].stops.length} stops · '
-                                            '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
-                                        kind: 'Plan',
-                                        onTap: () =>
-                                            openPlan(context, plans[i].id),
-                                      ),
+                              )
+                            : PageView.builder(
+                                controller: _cards,
+                                itemCount: _count,
+                                onPageChanged: _select,
+                                itemBuilder: (context, i) => Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                  ),
+                                  child: _mode == 0
+                                      ? _MapCard(
+                                          photo: stories[i].cover,
+                                          title: stories[i].title,
+                                          line:
+                                              '${stories[i].place} · '
+                                              '${_store.person(stories[i].authorId).firstName}',
+                                          kind: stories[i].categories.isEmpty
+                                              ? 'Story'
+                                              : 'Story · ${stories[i].categories.first.label}',
+                                          onTap: () =>
+                                              openStory(context, stories[i].id),
+                                        )
+                                      : _MapCard(
+                                          photo: plans[i].cover,
+                                          title: plans[i].title,
+                                          line:
+                                              '${plans[i].days.length} days · '
+                                              '${plans[i].stops.length} stops · '
+                                              '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
+                                          kind: 'Plan',
+                                          onTap: () =>
+                                              openPlan(context, plans[i].id),
+                                        ),
+                                ),
                               ),
-                            ),
-                    ),
-                  ],
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         );
       },
     );
   }
 }
 
-/// Whose posts the map shows: everyone's, your friends', or yours.
-class _WhoChips extends StatelessWidget {
-  const _WhoChips({required this.selected, required this.onChanged});
+/// Whose posts the map shows: everyone's, your friends', or yours. One
+/// chip that says which, and opens a short menu to change it.
+class _WhoMenu extends StatelessWidget {
+  const _WhoMenu({required this.selected, required this.onChanged});
 
   final int selected;
   final ValueChanged<int> onChanged;
@@ -440,68 +586,65 @@ class _WhoChips extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       container: true,
-      label: 'Whose posts to show',
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      label: 'Whose posts to show: ${_labels[selected]}',
+      child: PopupMenuButton<int>(
+        tooltip: 'Whose posts to show',
+        initialValue: selected,
+        position: PopupMenuPosition.over,
+        onSelected: (i) {
+          if (i == selected) return;
+          HapticFeedback.selectionClick();
+          onChanged(i);
+        },
+        itemBuilder: (_) => [
           for (var i = 0; i < _labels.length; i++)
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: Semantics(
-                button: true,
-                selected: i == selected,
-                child: Material(
-                  color: i == selected ? AppColors.foreground : AppColors.card,
-                  shape: StadiumBorder(
-                    side: BorderSide(
-                      color: i == selected
-                          ? AppColors.foreground
-                          : AppColors.line,
-                    ),
-                  ),
-                  elevation: 1,
-                  child: InkWell(
-                    customBorder: const StadiumBorder(),
-                    onTap: i == selected
-                        ? null
-                        : () {
-                            HapticFeedback.selectionClick();
-                            onChanged(i);
-                          },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _icons[i],
-                            size: 16,
-                            color: i == selected
-                                ? AppColors.background
-                                : AppColors.ink,
-                          ),
-                          const SizedBox(width: 4),
-                          Text(
-                            _labels[i],
-                            style: OdysseyType.sans(
-                              13,
-                              color: i == selected
-                                  ? AppColors.background
-                                  : AppColors.ink,
-                              weight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
+            PopupMenuItem(
+              value: i,
+              child: Row(
+                children: [
+                  Icon(_icons[i], size: 18, color: AppColors.ink),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(_labels[i])),
+                  if (i == selected)
+                    Icon(Icons.check_rounded, size: 18, color: AppColors.ink),
+                ],
               ),
             ),
         ],
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            color: AppColors.foreground,
+            shape: const StadiumBorder(),
+            shadows: AppShadow.e1,
+          ),
+          child: SizedBox(
+            height: 40,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(_icons[selected], size: 16, color: AppColors.background),
+                  const SizedBox(width: 6),
+                  Text(
+                    _labels[selected],
+                    style: OdysseyType.sans(
+                      13,
+                      color: AppColors.background,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 2),
+                  Icon(
+                    Icons.expand_more_rounded,
+                    size: 18,
+                    color: AppColors.background,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -629,44 +772,251 @@ class _EmptyCard extends StatelessWidget {
   }
 }
 
-/// The lime "pin a place" button: the start of every story.
-class _PinButton extends StatelessWidget {
-  const _PinButton({required this.onTap});
+/// The lime "Pin a story" button: the map's one main action. A label as
+/// well as the icon, so what it does is plain.
+class _PinStoryButton extends StatelessWidget {
+  const _PinStoryButton({required this.onTap});
 
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: 'Pin a place and write about it',
-      child: Semantics(
-        button: true,
-        label: 'Pin a place and write a story',
-        excludeSemantics: true,
-        child: Press(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              boxShadow: AppShadow.e1,
-            ),
-            child: Material(
-              color: AppColors.accent,
-              shape: const CircleBorder(),
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: onTap,
-                child: SizedBox(
-                  width: 56,
-                  height: 56,
-                  child: Icon(
-                    Icons.add_location_alt_rounded,
-                    color: AppColors.onAccent,
-                    size: 26,
+    return Semantics(
+      button: true,
+      label: 'Pin a place and write a story',
+      excludeSemantics: true,
+      child: Press(
+        child: DecoratedBox(
+          decoration: ShapeDecoration(
+            shape: const StadiumBorder(),
+            shadows: AppShadow.e1,
+          ),
+          child: Material(
+            color: AppColors.accent,
+            shape: const StadiumBorder(),
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: onTap,
+              child: SizedBox(
+                height: 48,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 18, 0),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.add_location_alt_rounded,
+                        color: AppColors.onAccent,
+                        size: 22,
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Pin a story',
+                        style: OdysseyType.sans(
+                          15,
+                          color: AppColors.onAccent,
+                          weight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// While pinning: search for the place, or cancel.
+class _PinningTop extends StatelessWidget {
+  const _PinningTop({
+    required this.near,
+    required this.onFound,
+    required this.onCancel,
+  });
+
+  final LatLng Function() near;
+  final ValueChanged<PlaceResult> onFound;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          child: PlaceSearchBar(
+            hint: 'Search, or tap the map',
+            near: near,
+            onSelected: onFound,
+          ),
+        ),
+        const SizedBox(width: 10),
+        Tooltip(
+          message: 'Cancel pinning',
+          child: Semantics(
+            button: true,
+            label: 'Cancel pinning',
+            excludeSemantics: true,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                boxShadow: AppShadow.e1,
+              ),
+              child: Material(
+                color: AppColors.card,
+                shape: CircleBorder(side: BorderSide(color: AppColors.line)),
+                child: InkWell(
+                  customBorder: const CircleBorder(),
+                  onTap: onCancel,
+                  child: SizedBox(
+                    width: 52,
+                    height: 52,
+                    child: Icon(Icons.close_rounded, color: AppColors.ink),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// While pinning: what to do, the place's name (found for you, and yours
+/// to change), and the way on to writing.
+class _PinningCard extends StatelessWidget {
+  const _PinningCard({
+    required this.name,
+    required this.naming,
+    required this.onTyped,
+    required this.onCancel,
+    required this.onContinue,
+  });
+
+  final TextEditingController name;
+  final bool naming;
+  final VoidCallback onTyped;
+  final VoidCallback onCancel;
+  final VoidCallback onContinue;
+
+  @override
+  Widget build(BuildContext context) {
+    final ready = name.text.trim().isNotEmpty;
+    return AppCard(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.touch_app_outlined, size: 18, color: AppColors.ink),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Tap the map to move the pin',
+                  style: OdysseyType.sans(
+                    14,
+                    color: AppColors.ink,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          SoftField(
+            controller: name,
+            label: 'Name of the place',
+            hint: 'e.g. Kayangan Lake, Coron',
+            icon: Icons.place_outlined,
+            textCapitalization: TextCapitalization.words,
+            onChanged: (_) => onTyped(),
+          ),
+          const SizedBox(height: 6),
+          AnimatedSwitcher(
+            duration: const Duration(milliseconds: 180),
+            child: Text(
+              naming
+                  ? 'Finding the name of this place…'
+                  : ready
+                  ? 'Change the name if you like.'
+                  : "Couldn't find a name here. Type one to continue.",
+              key: ValueKey('$naming$ready'),
+              style: OdysseyType.sans(12.5, color: AppColors.muted),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: AppButton(
+                  label: 'Cancel',
+                  kind: ButtonKind.secondary,
+                  onPressed: onCancel,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                flex: 2,
+                child: AppButton(
+                  label: 'Continue to writing',
+                  disabledLabel: naming
+                      ? 'Finding the name…'
+                      : 'Name the place',
+                  onPressed: ready ? onContinue : null,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The new story's pin: it drops in where you tap.
+class _StoryPin extends StatelessWidget {
+  const _StoryPin({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: "Your new story's pin",
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutBack,
+        builder: (context, t, child) => Transform.translate(
+          offset: Offset(0, (1 - t) * -28),
+          child: Opacity(opacity: t.clamp(0, 1), child: child),
+        ),
+        child: Stack(
+          alignment: Alignment.topCenter,
+          children: [
+            Icon(
+              Icons.location_on_rounded,
+              size: 56,
+              color: AppColors.foreground,
+              shadows: const [Shadow(color: Color(0x55000000), blurRadius: 8)],
+            ),
+            Positioned(
+              top: 10,
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: AppColors.accent,
+                  shape: BoxShape.circle,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

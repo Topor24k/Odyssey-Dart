@@ -106,7 +106,7 @@ void main() {
     social.dispose();
   });
 
-  testWidgets('Compact Map Tools panel, Pan button, Draw button (mutually exclusive), and QR share dialog work', (
+  testWidgets('Tools holds trail, measuring and sharing; measuring closes it', (
     tester,
   ) async {
     HttpOverrides.global = NoNetwork();
@@ -121,26 +121,26 @@ void main() {
         ),
       ),
     );
-    await untilVisible(tester, find.text('Map Tools'));
-    expect(find.byTooltip('Pan map without dropping pins'), findsOneWidget);
-    expect(find.byTooltip('Draw line or polygon geometry'), findsOneWidget);
+    await untilVisible(tester, find.text('Tools'));
+    // Pan and draw no longer crowd the map's edge.
+    expect(find.byTooltip('Pan map without dropping pins'), findsNothing);
+    expect(find.byTooltip('Draw line or polygon geometry'), findsNothing);
 
-    await tester.tap(find.text('Map Tools'));
+    await tester.tap(find.text('Tools'));
     await advanceMap(tester);
     expect(find.text('Privacy blur (~1 km)'), findsOneWidget);
+    expect(find.text('Start trail'), findsOneWidget);
 
-    // Opening Draw geometry automatically closes Map Tools (zero overlap).
-    await tester.tap(find.byTooltip('Draw line or polygon geometry'));
+    // Measuring closes Tools (no overlap) and shows the drawing tools.
+    await tester.tap(find.text('Measure'));
     await advanceMap(tester);
     expect(find.text('Line'), findsOneWidget);
     expect(find.text('Privacy blur (~1 km)'), findsNothing);
 
-    await tester.tap(find.byTooltip('Pan map without dropping pins'));
+    // Opening Tools again stops measuring.
+    await tester.tap(find.text('Tools'));
     await advanceMap(tester);
     expect(find.text('Line'), findsNothing);
-
-    await tester.tap(find.text('Map Tools'));
-    await advanceMap(tester);
     expect(find.text('Share location / QR'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Share location / QR'));

@@ -83,7 +83,7 @@ void main() {
     await tester.ensureVisible(find.text('To'));
     await tester.tap(find.text('To'));
     await advanceMap(tester);
-    await tester.tap(find.text('Pick on map'));
+    await tester.tap(find.text('Pick on the map instead'));
     await advanceMap(tester);
     map.move(point(1), 16);
     await advanceMap(tester);

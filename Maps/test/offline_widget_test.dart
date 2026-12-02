@@ -61,9 +61,19 @@ void main() {
     await untilVisible(tester, result);
     await tester.tap(result);
     await advanceMap(tester);
-    await untilVisible(tester, find.text('Save pin').hitTestable());
+    // A result shows its place card first; saving is a choice there.
+    expect(find.text('Save this place'), findsNothing);
+    await untilVisible(tester, find.text('Save').hitTestable());
+    await tester.tap(find.text('Save').hitTestable());
+    await advanceMap(tester);
+    await untilVisible(tester, find.text('Save this place'));
     await tester.enterText(find.byType(TextFormField), 'Manila camp');
-    await tester.tap(find.text('Save pin'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Save'),
+      ),
+    );
     await advanceMap(tester);
     expect(pins.pins.single.name, 'Manila camp');
     expect(pins.pins.single.point.latitude, closeTo(14.5995, 0.00001));
@@ -76,7 +86,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('map taps can create pins without a search record', (
+  testWidgets('press and hold saves a place; a plain tap opens nothing', (
     tester,
   ) async {
     final pins = MemoryPins();
@@ -91,13 +101,21 @@ void main() {
       ),
     );
     await untilVisible(tester, find.byType(FlutterMap));
-    await tester.tapAt(
-      tester.getCenter(find.byType(FlutterMap)) + const Offset(40, 70),
-    );
+    final spot =
+        tester.getCenter(find.byType(FlutterMap)) + const Offset(40, 70);
+    await tester.tapAt(spot);
     await tester.pump(const Duration(milliseconds: 400));
-    await untilVisible(tester, find.text('Save pin').hitTestable());
+    expect(find.text('Save this place'), findsNothing);
+    await tester.longPressAt(spot);
+    await tester.pump(const Duration(milliseconds: 400));
+    await untilVisible(tester, find.text('Save this place'));
     await tester.enterText(find.byType(TextFormField), 'River camp');
-    await tester.tap(find.text('Save pin'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Save'),
+      ),
+    );
     await advanceMap(tester);
     expect(pins.pins.single.name, 'River camp');
     expect(pins.pins.single.placeId, isNull);

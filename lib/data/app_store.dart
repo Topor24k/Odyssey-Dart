@@ -61,6 +61,9 @@ class AppStore extends ChangeNotifier {
   /// Set to a story's or plan's id to ask the map to show it.
   final mapFocus = ValueNotifier<String?>(null);
 
+  /// Set to ask the map to start placing a new story's pin.
+  final pinRequested = ValueNotifier<bool>(false);
+
   /// When reminders appear. Loaded from the phone on sign in.
   final reminders = ValueNotifier<ReminderSettings>(const ReminderSettings());
 
@@ -1020,6 +1023,12 @@ class AppStore extends ChangeNotifier {
   void showOnMap(String id) {
     tab.value = 1;
     mapFocus.value = id;
+  }
+
+  /// Opens the map to pin where a new story happened, right on it.
+  void pinOnMap() {
+    tab.value = 1;
+    pinRequested.value = true;
   }
 
   /// Where a new pin starts: your latest story's place, or Manila.

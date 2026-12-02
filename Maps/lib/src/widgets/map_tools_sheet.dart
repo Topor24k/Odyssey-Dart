@@ -10,6 +10,7 @@ import '../services/journey_trail.dart';
 import '../services/offline_map_data.dart';
 import '../services/route_planner.dart';
 import '../services/social_map_state.dart';
+import 'map_style.dart';
 import 'share_location_sheet.dart';
 
 /// Compact floating Map Tools card that stays neatly bounded above the bottom
@@ -23,6 +24,7 @@ class MapToolsPanel extends StatelessWidget {
     required this.journey,
     required this.onOpenGallery,
     required this.onClose,
+    this.onMeasure,
     this.social,
   });
 
@@ -32,6 +34,9 @@ class MapToolsPanel extends StatelessWidget {
   final JourneyTrailController journey;
   final VoidCallback onOpenGallery;
   final VoidCallback onClose;
+
+  /// Starts measuring a distance or an area on the map.
+  final VoidCallback? onMeasure;
   final SocialMapState? social;
 
   @override
@@ -68,7 +73,8 @@ class MapToolsPanel extends StatelessWidget {
           for (final photo in state.localPhotos)
             if (!state.friendsOnly || state.friendIds.contains(photo.userId))
               _NearbyItem(
-                title: 'Photo in ${countryNames[photo.country] ?? photo.country}',
+                title:
+                    'Photo in ${countryNames[photo.country] ?? photo.country}',
                 subtitle: photo.userId == 'me' ? 'Your photo' : photo.userId,
                 point: photo.displayPoint(state.privacy),
                 metres: haversineMetres(
@@ -79,15 +85,8 @@ class MapToolsPanel extends StatelessWidget {
               ),
         ]..sort((a, b) => a.metres.compareTo(b.metres));
 
-        final isLight = theme.brightness == Brightness.light;
-        return Material(
-          color: isLight ? Colors.white : cs.surface,
-          elevation: 3,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(22),
-            side: BorderSide(color: cs.outlineVariant),
-          ),
-          clipBehavior: Clip.antiAlias,
+        return MapSurface(
+          radius: 22,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -97,7 +96,7 @@ class MapToolsPanel extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        'Map Tools',
+                        'Tools',
                         style: theme.textTheme.titleMedium,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -131,6 +130,45 @@ class MapToolsPanel extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      // The two things people come here to start.
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _ToolButton(
+                              icon: journey.recording
+                                  ? Icons.stop_circle_outlined
+                                  : Icons.route_rounded,
+                              label: journey.recording
+                                  ? 'Stop trail'
+                                  : 'Start trail',
+                              filled: journey.recording,
+                              onTap: () async {
+                                if (journey.recording) {
+                                  await journey.stop();
+                                } else {
+                                  await journey.start();
+                                }
+                                if (context.mounted && journey.error != null) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text(journey.error!)),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          if (onMeasure != null) ...[
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: _ToolButton(
+                                icon: Icons.straighten_rounded,
+                                label: 'Measure',
+                                onTap: onMeasure!,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 4),
                       SwitchListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
@@ -142,7 +180,7 @@ class MapToolsPanel extends StatelessWidget {
                       SwitchListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: const Text("Friends' pins layer"),
+                        title: const Text("Only friends' photos"),
                         value: state.friendsOnly,
                         onChanged: state.setFriendsOnly,
                       ),
@@ -212,14 +250,15 @@ class MapToolsPanel extends StatelessWidget {
                                       ClipboardData(text: text),
                                     );
                                     if (context.mounted) {
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                            const SnackBar(
-                                              content: Text(
-                                                'Journey trail summary copied',
-                                              ),
-                                            ),
-                                          );
+                                      ScaffoldMessenger.of(
+                                        context,
+                                      ).showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'Journey trail summary copied',
+                                          ),
+                                        ),
+                                      );
                                     }
                                   },
                           ),
@@ -240,10 +279,8 @@ class MapToolsPanel extends StatelessWidget {
                           onChanged: timelinePoints.length > 1
                               ? (v) => state.seekPlayback(
                                   v.round(),
-                                  (i) => controller.move(
-                                    timelinePoints[i].$1,
-                                    14,
-                                  ),
+                                  (i) =>
+                                      controller.move(timelinePoints[i].$1, 14),
                                 )
                               : null,
                         ),
@@ -372,14 +409,15 @@ class MapToolsPanel extends StatelessWidget {
                                             ),
                                           );
                                           if (context.mounted) {
-                                            ScaffoldMessenger.of(context)
-                                                .showSnackBar(
-                                                  const SnackBar(
-                                                    content: Text(
-                                                      'Saved to trip / wishlist',
-                                                    ),
-                                                  ),
-                                                );
+                                            ScaffoldMessenger.of(
+                                              context,
+                                            ).showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                  'Saved to trip / wishlist',
+                                                ),
+                                              ),
+                                            );
                                           }
                                         },
                                       ),
@@ -432,4 +470,43 @@ class _NearbyItem {
   final LatLng point;
   final double metres;
   final bool saved;
+}
+
+/// A clear, labelled tool at the top of the panel.
+class _ToolButton extends StatelessWidget {
+  const _ToolButton({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.filled = false,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = ButtonStyle(
+      minimumSize: const WidgetStatePropertyAll(Size.fromHeight(44)),
+      padding: const WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: 10),
+      ),
+      shape: const WidgetStatePropertyAll(StadiumBorder()),
+    );
+    final text = Text(label, maxLines: 1, overflow: TextOverflow.ellipsis);
+    return filled
+        ? FilledButton.icon(
+            style: style,
+            onPressed: onTap,
+            icon: Icon(icon, size: 18),
+            label: text,
+          )
+        : OutlinedButton.icon(
+            style: style,
+            onPressed: onTap,
+            icon: Icon(icon, size: 18),
+            label: text,
+          );
+  }
 }

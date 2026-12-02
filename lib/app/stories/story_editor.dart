@@ -15,20 +15,17 @@ import '../shared/pin_place_screen.dart';
 import '../../widgets/ui.dart';
 
 /// Starts a new story the Odyssey way: pin where it happened first, then
-/// write.
+/// write. Pinning happens right on the Map tab, from anywhere in the app.
 Future<void> startStory(BuildContext context) async {
-  final place = await pickPlace(
-    context,
-    title: 'Where did it happen?',
-    action: 'Continue to writing',
-    near: AppStore.instance.home,
-    step: 1,
-    steps: 2,
-  );
-  if (place == null || !context.mounted) return;
-  await Navigator.of(context)
-      .push(MaterialPageRoute<void>(builder: (_) => StoryEditor(place: place)));
+  Navigator.of(context).popUntil((r) => r.isFirst);
+  AppStore.instance.pinOnMap();
 }
+
+/// Writes a story about a place pinned on the map.
+Future<void> writeStoryAt(BuildContext context, PinnedPlace place) =>
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => StoryEditor(place: place)));
 
 /// Opens a story you wrote, or co-wrote, to edit.
 Future<void> editStory(BuildContext context, Story story) {

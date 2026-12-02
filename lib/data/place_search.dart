@@ -162,6 +162,69 @@ abstract final class PlaceSearch {
     return parse(utf8.decode(response.bodyBytes));
   }
 
+  /// A name for a pin dropped at [point], like "Cadiz, Negros Occidental".
+  /// `null` when there's no connection or nothing to name there; the person
+  /// then types one.
+  static Future<String?> nameAt(LatLng point) async {
+    final uri = Uri.https('photon.komoot.io', '/reverse', {
+      'lat': point.latitude.toStringAsFixed(5),
+      'lon': point.longitude.toStringAsFixed(5),
+      'lang': 'en',
+      'limit': '1',
+    });
+    try {
+      final response = await client
+          .get(
+            uri,
+            headers: const {'User-Agent': 'Odyssey (com.kayeen.odyssey)'},
+          )
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) return null;
+      return pinName(utf8.decode(response.bodyBytes));
+    } on Object {
+      return null;
+    }
+  }
+
+  /// A short pin name from Photon's reverse answer. Roads and houses are
+  /// named by their town instead, since a story happens in a place.
+  @visibleForTesting
+  static String? pinName(String body) {
+    final Object? json;
+    try {
+      json = jsonDecode(body);
+    } on FormatException {
+      return null;
+    }
+    final features = json is Map ? json['features'] : null;
+    if (features is! List || features.isEmpty) return null;
+    final f = features.first;
+    final p = f is Map ? f['properties'] : null;
+    if (p is! Map) return null;
+    final country = (p['countrycode'] as String?)?.toUpperCase();
+    if (country != null && !_countries.contains(country)) return null;
+    String? s(String key) {
+      final v = (p[key] as String?)?.trim();
+      return v == null || v.isEmpty ? null : v;
+    }
+
+    final town = s('city') ?? s('town') ?? s('district') ?? s('locality');
+    final region = s('state') ?? s('county');
+    final name = s('name');
+    final type = s('type');
+    final small = type == null || const {'house', 'street'}.contains(type);
+    final first = (!small ? name : null) ?? town ?? name ?? region;
+    if (first == null) return null;
+    String? second;
+    for (final part in [town, region]) {
+      if (part != null && part != first) {
+        second = part;
+        break;
+      }
+    }
+    return second == null ? first : '$first, $second';
+  }
+
   /// Kinds of place that are worth seeing first when they're in the
   /// Philippines.
   static const _notable = {

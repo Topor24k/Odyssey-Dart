@@ -3,6 +3,7 @@ import '../models/offline_place.dart';
 import '../services/offline_assets.dart';
 import '../services/offline_place_index.dart';
 import 'search_filters.dart';
+import 'map_style.dart';
 
 /// Shared local search for host story/trip location pickers.
 Future<OfflinePlace?> searchOdysseyPlace(BuildContext context) =>
@@ -96,9 +97,10 @@ class _PlacePickerState extends State<_PlacePicker> {
                 child: TextField(
                   autofocus: true,
                   onChanged: _search,
-                  decoration: const InputDecoration(
-                    hintText: 'City or place name',
-                    prefixIcon: Icon(Icons.search),
+                  decoration: mapFieldDecoration(
+                    context,
+                    hint: 'City or place name',
+                    prefixIcon: const Icon(Icons.search_rounded),
                   ),
                 ),
               ),

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'map_style.dart';
 
 class PlaceSearchField extends StatelessWidget {
   const PlaceSearchField({
@@ -44,7 +45,12 @@ class PlaceSearchField extends StatelessWidget {
               ),
         border: embedded
             ? InputBorder.none
-            : OutlineInputBorder(borderRadius: BorderRadius.circular(24)),
+            : OutlineInputBorder(
+                borderRadius: BorderRadius.circular(24),
+                borderSide: BorderSide.none,
+              ),
+        enabledBorder: embedded ? InputBorder.none : null,
+        focusedBorder: embedded ? InputBorder.none : null,
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 12,
           vertical: 12,
@@ -52,10 +58,6 @@ class PlaceSearchField extends StatelessWidget {
       ),
     );
     if (embedded) return field;
-    return Material(
-      elevation: 2,
-      borderRadius: BorderRadius.circular(24),
-      child: field,
-    );
+    return MapSurface(radius: 24, child: field);
   }
 }

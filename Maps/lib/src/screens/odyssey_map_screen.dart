@@ -33,7 +33,16 @@ class OdysseyMapScreen extends StatefulWidget {
     this.initialOrigin,
     this.routingProvider,
     this.galleryRepository,
+    this.chrome = true,
+    this.onTap,
   });
+
+  /// Whether search, actions and controls show over the map.
+  final bool chrome;
+
+  /// When set, taps on the map go here instead (e.g. the host placing a
+  /// story's pin), and long-press does nothing.
+  final ValueChanged<LatLng>? onTap;
   final RouteEndpoint? initialDestination, initialOrigin;
   final RoutingProvider? routingProvider;
   final GalleryPhotoRepository? galleryRepository;
@@ -65,8 +74,12 @@ class _OdysseyMapScreenState extends State<OdysseyMapScreen> {
     onCandidate: (pin) {
       if (mounted) setState(() => _candidate = pin);
     },
+    onPicked: (pick) {
+      if (mounted) setState(() => _pick = pick);
+    },
   );
   MapPin? _candidate;
+  MapPick? _pick;
   late final _planner = RoutePlanner(
     () => _data.assets!,
     _controller,
@@ -129,6 +142,14 @@ class _OdysseyMapScreenState extends State<OdysseyMapScreen> {
     super.dispose();
   }
 
+  /// Opens the save form for a spot on the map.
+  void _saveSpot(LatLng point) {
+    if (widget.onTap != null || _drawing.drawing) return;
+    if (!odysseySeaBounds.contains(point)) return;
+    FocusScope.of(context).unfocus();
+    _actions.edit(context, point);
+  }
+
   @override
   Widget build(BuildContext context) {
     final base = widget.theme ?? Theme.of(context);
@@ -179,6 +200,8 @@ class _OdysseyMapScreenState extends State<OdysseyMapScreen> {
       data: _data,
       actions: _actions,
       layers: widget.layers,
+      chrome: widget.chrome,
+      pick: _pick,
       candidate: _candidate,
       galleryRepository: widget.galleryRepository,
       showZoomControls: widget.showZoomControls,
@@ -211,14 +234,25 @@ class _OdysseyMapScreenState extends State<OdysseyMapScreen> {
           _zoom = camera.zoom;
         },
         onTap: (_, point) {
+          final hostTap = widget.onTap;
+          if (hostTap != null) {
+            if (odysseySeaBounds.contains(point)) hostTap(point);
+            return;
+          }
           if (_drawing.consumeTap(point)) return;
-          if (_drawing.panMode) return;
           if (_planner.consumeTap(point)) return;
-          if (odysseySeaBounds.contains(point)) {
-            FocusScope.of(context).unfocus();
-            _actions.edit(context, point);
+          // A plain tap only clears: the search, and any picked place.
+          FocusScope.of(context).unfocus();
+          if (_pick != null || _candidate != null) {
+            setState(() {
+              _pick = null;
+              _candidate = null;
+            });
           }
         },
+        // Press and hold (or right-click, with a mouse) to save a spot.
+        onLongPress: (_, point) => _saveSpot(point),
+        onSecondaryTap: (_, point) => _saveSpot(point),
       ),
     );
   }

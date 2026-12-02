@@ -3,6 +3,7 @@ import '../models/walking_route.dart';
 import '../services/offline_map_data.dart';
 import '../services/route_planner.dart';
 import 'search_filters.dart';
+import 'map_style.dart';
 
 Future<void> chooseEndpoint(
   BuildContext context,
@@ -102,9 +103,10 @@ class _EndpointSearchState extends State<_EndpointSearch> {
                 child: TextField(
                   autofocus: true,
                   onChanged: _search,
-                  decoration: const InputDecoration(
-                    hintText: 'Search downloaded places',
-                    prefixIcon: Icon(Icons.search),
+                  decoration: mapFieldDecoration(
+                    context,
+                    hint: 'Search a town or place',
+                    prefixIcon: const Icon(Icons.search_rounded),
                   ),
                 ),
               ),
@@ -115,11 +117,17 @@ class _EndpointSearchState extends State<_EndpointSearch> {
               ),
             ],
           ),
-          TextButton.icon(
-            onPressed: () => Navigator.pop(context, 'map'),
-            icon: const Icon(Icons.touch_app_outlined),
-            label: const Text('Pick on map'),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+              onPressed: () => Navigator.pop(context, 'map'),
+              icon: const Icon(Icons.touch_app_outlined, size: 18),
+              label: const Text('Pick on the map instead'),
+            ),
           ),
+          const SizedBox(height: 8),
           if (_busy) const LinearProgressIndicator(),
           if (_error != null) Text(_error!),
           Expanded(

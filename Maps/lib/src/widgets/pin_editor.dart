@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
 import '../models/map_pin.dart';
+import '../services/map_cloud.dart';
+import 'map_style.dart';
 
 Future<MapPin?> editMapPin(
   BuildContext context, {
@@ -66,58 +68,90 @@ class _PinEditorState extends State<_PinEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => SingleChildScrollView(
-    padding: EdgeInsets.fromLTRB(
-      20,
-      20,
-      20,
-      MediaQuery.viewInsetsOf(context).bottom + 24,
-    ),
-    child: Form(
-      key: _form,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            widget.existing == null ? 'Pin this place' : 'Edit saved pin',
-            style: Theme.of(context).textTheme.headlineSmall,
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '${widget.point.latitude.toStringAsFixed(5)}, '
-            '${widget.point.longitude.toStringAsFixed(5)}',
-          ),
-          const SizedBox(height: 16),
-          TextFormField(
-            controller: _name,
-            maxLength: 100,
-            textCapitalization: TextCapitalization.words,
-            decoration: const InputDecoration(
-              labelText: 'Place name',
-              hintText: 'Give this pin a name',
-            ),
-            validator: (value) => value == null || value.trim().isEmpty
-                ? 'Enter a name for this pin.'
-                : null,
-            onFieldSubmitted: (_) => _save(),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.icon(
-            onPressed: _save,
-            icon: const Icon(Icons.bookmark_add_outlined),
-            label: const Text('Save pin'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Cancel'),
-          ),
-          const Text(
-            'Saved on this device. No internet connection needed.',
-            textAlign: TextAlign.center,
-          ),
-        ],
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final where = [
+      if (widget.country.isNotEmpty) widget.country,
+      '${widget.point.latitude.toStringAsFixed(4)}, '
+          '${widget.point.longitude.toStringAsFixed(4)}',
+    ].join(' · ');
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(
+        20,
+        4,
+        20,
+        MediaQuery.viewInsetsOf(context).bottom + 20,
       ),
-    ),
-  );
+      child: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            MapSheetHeader(
+              title: widget.existing == null
+                  ? 'Save this place'
+                  : 'Edit saved place',
+              note: where,
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              controller: _name,
+              autofocus: widget.existing == null && widget.name.isEmpty,
+              maxLength: 100,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.done,
+              decoration: mapFieldDecoration(
+                context,
+                label: 'Name',
+                hint: 'e.g. Sunrise viewpoint',
+                prefixIcon: const Icon(Icons.bookmark_outline_rounded),
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Give this place a name.'
+                  : null,
+              onFieldSubmitted: (_) => _save(),
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(48),
+                      shape: const StadiumBorder(),
+                    ),
+                    onPressed: _save,
+                    icon: const Icon(Icons.bookmark_add_outlined, size: 18),
+                    label: const Text('Save'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Text(
+              MapCloud.current != null
+                  ? 'Saved to your account, in your saved places.'
+                  : 'Saved on this phone, in your saved places.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.65),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

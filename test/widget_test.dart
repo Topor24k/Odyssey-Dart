@@ -1482,4 +1482,83 @@ void writingAndMapTests() {
       expect(OfflineRemote().mapCloud, isNull);
     });
   });
+
+  group('Pinning a story on the map', () {
+    String photon(Map<String, Object?> properties) => jsonEncode({
+      'features': [
+        {
+          'geometry': {
+            'coordinates': [123.3, 10.9],
+          },
+          'properties': properties,
+        },
+      ],
+    });
+
+    test('a town is named with its province', () {
+      expect(
+        PlaceSearch.pinName(
+          photon({
+            'name': 'Cadiz',
+            'type': 'city',
+            'state': 'Negros Occidental',
+            'countrycode': 'PH',
+          }),
+        ),
+        'Cadiz, Negros Occidental',
+      );
+    });
+
+    test('a road or house is named by its town instead', () {
+      expect(
+        PlaceSearch.pinName(
+          photon({
+            'name': 'Rizal Street',
+            'type': 'street',
+            'city': 'Cadiz',
+            'state': 'Negros Occidental',
+            'countrycode': 'PH',
+          }),
+        ),
+        'Cadiz, Negros Occidental',
+      );
+    });
+
+    test('a landmark keeps its own name, then its town', () {
+      expect(
+        PlaceSearch.pinName(
+          photon({
+            'name': 'Kawasan Falls',
+            'type': 'other',
+            'city': 'Badian',
+            'state': 'Cebu',
+            'countrycode': 'PH',
+          }),
+        ),
+        'Kawasan Falls, Badian',
+      );
+    });
+
+    test('nothing to name, or outside Southeast Asia, leaves it blank', () {
+      expect(PlaceSearch.pinName('{"features": []}'), isNull);
+      expect(PlaceSearch.pinName('not json'), isNull);
+      expect(
+        PlaceSearch.pinName(
+          photon({'name': 'Tokyo', 'type': 'city', 'countrycode': 'JP'}),
+        ),
+        isNull,
+      );
+    });
+
+    test('starting a story opens the map to pin it', () {
+      final store = AppStore.instance;
+      store.tab.value = 0;
+      store.pinRequested.value = false;
+      store.pinOnMap();
+      expect(store.tab.value, 1);
+      expect(store.pinRequested.value, isTrue);
+      store.pinRequested.value = false;
+      store.tab.value = 0;
+    });
+  });
 }
