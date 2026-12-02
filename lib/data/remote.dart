@@ -2,10 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:odyssey_map/odyssey_map.dart' show MapCloud;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../widgets/photo.dart';
 import 'backend.dart';
+import 'map_cloud.dart';
 import 'models.dart';
 import 'photo_safety.dart';
 
@@ -66,6 +68,10 @@ class Snapshot {
 abstract class Remote {
   Future<Snapshot> load();
 
+  /// Where the map saves pins, photos, visited countries and trails for
+  /// this account, or `null` to keep them on this device.
+  MapCloud? get mapCloud;
+
   /// Travellers to discover, newest first.
   Future<List<Person>> directory();
 
@@ -111,6 +117,9 @@ class OfflineRemote implements Remote {
   OfflineRemote({this.me});
 
   final Person? me;
+
+  @override
+  MapCloud? get mapCloud => null;
 
   @override
   Future<Snapshot> load() async => Snapshot(
@@ -187,6 +196,9 @@ class OfflineRemote implements Remote {
 /// person can read and change; this just asks.
 class SupabaseRemote implements Remote {
   SupabaseClient get _db => Backend.client;
+
+  @override
+  late final MapCloud mapCloud = SupabaseMapCloud(upload: upload);
 
   String get _uid {
     final id = _db.auth.currentUser?.id;

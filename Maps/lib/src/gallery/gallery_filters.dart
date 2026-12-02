@@ -34,8 +34,12 @@ class GalleryFilters extends StatelessWidget {
     required this.onCountry,
     required this.onUser,
     required this.onDates,
+    this.userLabel,
   });
   final List<GalleryPhoto> photos;
+
+  /// A person's name for the people filter (defaults to their id).
+  final String Function(String userId)? userLabel;
   final String? country, user;
   final DateTimeRange? dates;
   final ValueChanged<String?> onCountry, onUser;
@@ -88,7 +92,10 @@ class GalleryFilters extends StatelessWidget {
                 items: [
                   const DropdownMenuItem(value: '', child: Text('All users')),
                   for (final u in photos.map((p) => p.userId).toSet())
-                    DropdownMenuItem(value: u, child: Text(u)),
+                    DropdownMenuItem(
+                      value: u,
+                      child: Text(userLabel?.call(u) ?? u),
+                    ),
                 ],
                 onChanged: (s) => onUser(s == '' ? null : s),
               ),

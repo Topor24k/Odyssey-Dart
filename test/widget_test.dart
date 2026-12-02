@@ -9,9 +9,12 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
 import 'package:latlong2/latlong.dart' show LatLng;
+import 'package:odyssey_map/odyssey_map.dart'
+    show GalleryPhoto, MapPin, MapTrail;
 import 'package:odyssey/auth/validators.dart';
 import 'package:odyssey/data/app_store.dart';
 import 'package:odyssey/data/intro_prefs.dart';
+import 'package:odyssey/data/map_cloud.dart';
 import 'package:odyssey/data/models.dart';
 import 'package:odyssey/data/ph_places.dart';
 import 'package:odyssey/data/photo_safety.dart';
@@ -1409,6 +1412,74 @@ void writingAndMapTests() {
 
     test('zoomed in, every pin stands alone', () {
       expect(at(12), hasLength(3));
+    });
+  });
+
+  group('Map data rows', () {
+    const uid = '11111111-2222-3333-4444-555555555555';
+
+    test('a pin goes to a row and comes back the same', () {
+      const pin = MapPin(
+        id: '1733040000000',
+        name: 'Kawasan Falls',
+        point: LatLng(9.8, 123.37),
+        country: 'Philippines',
+        placeId: 'maptiler:123',
+      );
+      final row = SupabaseMapCloud.pinRow(pin, uid);
+      expect(row['owner_id'], uid);
+      expect(row['place_id'], 'maptiler:123');
+      final back = SupabaseMapCloud.pinFromRow(row);
+      expect(back.toJson(), pin.toJson());
+    });
+
+    test('your photos are "me"; friends keep their id', () {
+      Map<String, dynamic> row(String owner) => {
+        'id': 'aaaa',
+        'owner_id': owner,
+        'photo_url':
+            'https://x.supabase.co/storage/v1/object/public/media/$owner/p.jpg',
+        'lat': 9.8,
+        'lng': 123.37,
+        'country': 'PH',
+        'taken_at': '2026-12-01T08:00:00Z',
+      };
+      final GalleryPhoto mine = SupabaseMapCloud.photoFromRow(row(uid), uid);
+      expect(mine.userId, 'me');
+      expect(mine.thumbUrl, mine.fullUrl);
+      final friend = SupabaseMapCloud.photoFromRow(row('friend-id'), uid);
+      expect(friend.userId, 'friend-id');
+      expect(friend.takenAt, DateTime.utc(2026, 12, 1, 8));
+    });
+
+    test('a trail goes to a row and comes back the same', () {
+      final trail = MapTrail(
+        points: const [LatLng(14.59, 120.97), LatLng(14.58, 120.98)],
+        photos: const {'aaaa': 1},
+        savedAt: DateTime.utc(2026, 12, 1, 9),
+      );
+      // The database hands JSON back, so go through JSON like it does.
+      final row = jsonDecode(
+        jsonEncode(SupabaseMapCloud.trailRow(trail, uid)),
+      ) as Map<String, dynamic>;
+      final back = SupabaseMapCloud.trailFromRow(row);
+      expect(back.points, trail.points);
+      expect(back.photos, trail.photos);
+      expect(back.savedAt, trail.savedAt);
+    });
+
+    test('only files in the media bucket have a path to remove', () {
+      expect(
+        SupabaseMapCloud.mediaPath(
+          'https://x.supabase.co/storage/v1/object/public/media/$uid/p.jpg',
+        ),
+        '$uid/p.jpg',
+      );
+      expect(SupabaseMapCloud.mediaPath('https://example.com/p.jpg'), isNull);
+    });
+
+    test('offline, the map keeps its data on the phone', () {
+      expect(OfflineRemote().mapCloud, isNull);
     });
   });
 }

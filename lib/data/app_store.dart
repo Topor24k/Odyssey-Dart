@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:odyssey_map/odyssey_map.dart'
+    show MapAccount, MapCloud, SocialMapState;
 
 import '../widgets/photo.dart';
 import 'backend.dart';
@@ -138,6 +140,11 @@ class AppStore extends ChangeNotifier {
       _stopWatching?.call();
       _stopWatching = remote.watchNotifications(_onNotification);
       _loaded = true;
+      // Map pins, photos, visited countries and trails follow the account.
+      final cloud = remote.mapCloud;
+      if (cloud != null) {
+        unawaited(MapAccount.signIn(cloud).then((_) => _syncMapFriends()));
+      }
     } on Object catch (e) {
       _report(e, 'Couldn\'t load your journal. Pull down on Home to retry.');
     } finally {
@@ -146,6 +153,21 @@ class AppStore extends ChangeNotifier {
     }
     reminders.value = await ReminderPrefs.load();
     notifyListeners();
+  }
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _syncMapFriends();
+  }
+
+  /// Tells the map who your friends are, so their shared photos show with
+  /// their names. Only while the map is saving to your account.
+  void _syncMapFriends() {
+    if (MapCloud.current == null) return;
+    SocialMapState.shared.setFriends({
+      for (final p in friends) p.id: p.firstName,
+    });
   }
 
   /// Forgets everything, e.g. after signing out.
@@ -173,6 +195,8 @@ class AppStore extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    // Map data still waiting goes up first, then leaves this phone.
+    await MapAccount.signOut();
     await AuthService.signOut();
     reset();
   }
@@ -941,6 +965,7 @@ class AppStore extends ChangeNotifier {
   Future<void> deleteAccount() async {
     await flush();
     await remote.deleteAccount();
+    await MapAccount.signOut(send: false);
     reset();
   }
 

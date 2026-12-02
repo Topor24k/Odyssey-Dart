@@ -288,11 +288,18 @@ class _MapGalleryPageState extends State<MapGalleryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final allPhotos = [..._social.localPhotos, ..._repoPhotos];
+    // Yours, friends' shared through your account, then any the host adds.
+    final allPhotos = [
+      ..._social.localPhotos,
+      ..._social.friendPhotos,
+      ..._repoPhotos,
+    ];
     final friendFiltered = _social.friendsOnly
         ? allPhotos
-            .where((p) => p.userId == 'me' || _social.friendIds.contains(p.userId))
-            .toList()
+              .where(
+                (p) => p.userId == 'me' || _social.friendIds.contains(p.userId),
+              )
+              .toList()
         : allPhotos;
     final photos = filterPhotos(
       friendFiltered,
@@ -503,6 +510,7 @@ class _MapGalleryPageState extends State<MapGalleryPage> {
                     onCountry: (s) => setState(() => _country = s),
                     onUser: (s) => setState(() => _user = s),
                     onDates: (s) => setState(() => _dates = s),
+                    userLabel: _social.nameOf,
                   ),
                 ),
                 if (widget.privacy == null) ...[
@@ -719,6 +727,39 @@ class _MapGalleryPageState extends State<MapGalleryPage> {
                 child: TextButton(
                   onPressed: _load,
                   child: Text('$_error Retry'),
+                ),
+              ),
+            ),
+          // Photos waiting to upload, or a delete that didn't go through.
+          if (_social.syncProblem != null && _error == null)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: pad.bottom + 84,
+              child: Material(
+                color: surfaceBg,
+                elevation: 2,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: BorderSide(color: cs.outlineVariant),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 4, 8),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.cloud_off_outlined,
+                        size: 18,
+                        color: cs.onSurface,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(child: Text(_social.syncProblem!)),
+                      TextButton(
+                        onPressed: _social.load,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

@@ -8,7 +8,7 @@ import 'pin_repository.dart';
 
 class OfflineMapData extends ChangeNotifier {
   OfflineMapData({this.bundle, PinRepository? pinRepository})
-    : pinRepository = pinRepository ?? PreferencesPinRepository();
+    : pinRepository = pinRepository ?? SyncedPinRepository();
   final AssetBundle? bundle;
   final PinRepository pinRepository;
   OfflineTileProvider? source;

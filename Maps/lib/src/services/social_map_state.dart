@@ -8,6 +8,8 @@ import '../gallery/gallery_photo.dart';
 import '../models/map_pin.dart';
 import '../models/sea_region.dart';
 import '../routing/routing_provider.dart';
+import 'journey_trail.dart';
+import 'map_cloud.dart';
 
 /// Approximate centroids for the 11 Southeast Asian countries, used as a fast
 /// offline fallback to tag captured photos when no place country is supplied.
@@ -42,12 +44,24 @@ class SocialMapState extends ChangeNotifier {
   SocialMapState({this.persist = true});
   static final shared = SocialMapState()..load();
 
+  static const _visitedKey = 'odyssey.map.visited.v1';
+  static const _visitedPendingKey = 'odyssey.map.visited.pending';
+  static const _galleryKey = 'odyssey.map.gallery.v1';
+
+  /// Set once this device's map data has been merged into the account.
+  static const _syncedKey = 'odyssey.map.cloud.v1';
+
   final bool persist;
   final Set<String> _visited = <String>{};
   final List<GalleryPhoto> _localPhotos = <GalleryPhoto>[];
+  final List<GalleryPhoto> _friendPhotos = <GalleryPhoto>[];
   LocationPrivacy _privacy = LocationPrivacy.approx1km;
   bool _friendsOnly = false;
   Set<String> _friendIds = <String>{};
+  Map<String, String> _names = const {};
+
+  /// Why the last sync with the account didn't finish, if it didn't.
+  String? syncProblem;
   bool _playing = false;
   int _playbackIndex = 0;
   Timer? _playbackTimer;
@@ -56,7 +70,17 @@ class SocialMapState extends ChangeNotifier {
   Set<String> get visitedCountries => Set.unmodifiable(_visited);
   int get visitedCount => _visited.length;
   int get totalCountries => MapConfig.seaCountries.length;
+
+  /// Your photos: saved to your account when signed in, plus any still
+  /// waiting to upload.
   List<GalleryPhoto> get localPhotos => List.unmodifiable(_localPhotos);
+
+  /// Photos your friends shared (signed in only).
+  List<GalleryPhoto> get friendPhotos => List.unmodifiable(_friendPhotos);
+
+  /// A person's name for labels: "You", a friend's name, or "Friend".
+  String nameOf(String userId) =>
+      userId == 'me' ? 'You' : (_names[userId] ?? 'Friend');
   LocationPrivacy get privacy => _privacy;
   bool get privacyBlurEnabled => _privacy == LocationPrivacy.approx1km;
   bool get friendsOnly => _friendsOnly;
@@ -72,7 +96,7 @@ class SocialMapState extends ChangeNotifier {
     if (!persist) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final visited = prefs.getStringList('odyssey.map.visited.v1');
+      final visited = prefs.getStringList(_visitedKey);
       if (visited != null) {
         _visited
           ..clear()
@@ -82,7 +106,7 @@ class SocialMapState extends ChangeNotifier {
       if (blur != null) {
         _privacy = blur ? LocationPrivacy.approx1km : LocationPrivacy.exact;
       }
-      final rawPhotos = prefs.getString('odyssey.map.gallery.v1');
+      final rawPhotos = prefs.getString(_galleryKey);
       if (rawPhotos != null) {
         final decoded = jsonDecode(rawPhotos) as List<Object?>;
         _localPhotos
@@ -106,16 +130,148 @@ class SocialMapState extends ChangeNotifier {
     } on Object {
       /* Storage is optional. */
     }
+    await _syncWithCloud();
+  }
+
+  /// A photo taken on this phone that hasn't reached the account yet.
+  static bool _waiting(GalleryPhoto p) => p.thumbUrl.startsWith('data:');
+
+  /// Brings this device and the signed-in account into step: uploads
+  /// photos taken offline, then takes the account's photos and visited
+  /// countries, and friends' shared photos.
+  Future<void> _syncWithCloud() async {
+    final cloud = MapCloud.current;
+    if (cloud == null || !persist) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final photo in [..._localPhotos.where(_waiting)]) {
+        await _upload(photo, cloud);
+      }
+      final mine = await cloud.loadMyPhotos();
+      final friends = await cloud.loadFriendPhotos();
+      final saved = await cloud.loadVisited();
+      final firstSync = !prefs.containsKey(_syncedKey);
+      final Set<String> visited;
+      if ((prefs.getBool(_visitedPendingKey) ?? false) || firstSync) {
+        // Changes made offline (or before this account) win, merged in.
+        visited = firstSync ? {...saved, ..._visited} : {..._visited};
+        visited.retainWhere(MapConfig.seaCountries.contains);
+        await cloud.saveVisited(visited);
+        await prefs.remove(_visitedPendingKey);
+      } else {
+        visited = saved;
+      }
+      if (MapCloud.current != cloud) return; // Signed out meanwhile.
+      final waiting = _localPhotos.where(_waiting).toList();
+      _localPhotos
+        ..clear()
+        ..addAll([...waiting, ...mine]);
+      _friendPhotos
+        ..clear()
+        ..addAll(friends.where((p) => p.userId != 'me'));
+      _visited
+        ..clear()
+        ..addAll(visited);
+      await prefs.setBool(_syncedKey, true);
+      syncProblem = null;
+      _notify();
+      await _savePhotos();
+      await _saveVisitedLocally();
+    } on Object {
+      syncProblem =
+          "Your map photos couldn't sync. They're safe on this phone and "
+          'will upload when you are back online.';
+      _notify();
+    }
+  }
+
+  /// Uploads one waiting photo and swaps it for the saved one. With the
+  /// privacy blur on, only the ~1 km location leaves the phone.
+  Future<void> _upload(GalleryPhoto photo, MapCloud cloud) async {
+    final comma = photo.fullUrl.indexOf(',');
+    if (comma < 0) return;
+    final Uint8List bytes = base64Decode(photo.fullUrl.substring(comma + 1));
+    final saved = await cloud.addPhoto(
+      bytes,
+      point: blurLocation(LatLng(photo.lat, photo.lng), _privacy),
+      country: photo.country,
+      takenAt: photo.takenAt,
+    );
+    final i = _localPhotos.indexWhere((p) => p.id == photo.id);
+    if (i >= 0) _localPhotos[i] = saved;
+    await JourneyTrailController.shared.renamePhoto(photo.id, saved.id);
+  }
+
+  /// Sends anything still waiting (photos, visited countries). Returns
+  /// whether everything reached the account.
+  Future<bool> flush() async {
+    final cloud = MapCloud.current;
+    if (cloud == null) return true;
+    try {
+      for (final photo in [..._localPhotos.where(_waiting)]) {
+        await _upload(photo, cloud);
+      }
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_visitedPendingKey) ?? false) {
+        await cloud.saveVisited({..._visited});
+        await prefs.remove(_visitedPendingKey);
+      }
+      await _savePhotos();
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  /// Forgets this account's map data on this device, e.g. at sign-out.
+  Future<void> forget() async {
+    stopPlayback();
+    _visited.clear();
+    _localPhotos.clear();
+    _friendPhotos.clear();
+    _friendIds = <String>{};
+    _names = const {};
+    syncProblem = null;
+    _notify();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      for (final key in [
+        _visitedKey,
+        _visitedPendingKey,
+        _galleryKey,
+        _syncedKey,
+      ]) {
+        await prefs.remove(key);
+      }
+    } on Object {
+      /* Nothing more to clear. */
+    }
   }
 
   Future<void> _saveVisited() async {
+    await _saveVisitedLocally();
+    final cloud = MapCloud.current;
+    if (cloud == null || !persist) return;
+    try {
+      await cloud.saveVisited({..._visited});
+      await (await SharedPreferences.getInstance()).remove(_visitedPendingKey);
+    } on Object {
+      try {
+        await (await SharedPreferences.getInstance()).setBool(
+          _visitedPendingKey,
+          true,
+        );
+      } on Object {
+        /* Ignore storage failures. */
+      }
+    }
+  }
+
+  Future<void> _saveVisitedLocally() async {
     if (!persist) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(
-        'odyssey.map.visited.v1',
-        _visited.toList()..sort(),
-      );
+      await prefs.setStringList(_visitedKey, _visited.toList()..sort());
     } on Object {
       /* Ignore storage failures. */
     }
@@ -126,7 +282,7 @@ class SocialMapState extends ChangeNotifier {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(
-        'odyssey.map.gallery.v1',
+        _galleryKey,
         jsonEncode([
           for (final p in _localPhotos.take(40))
             {
@@ -194,7 +350,20 @@ class SocialMapState extends ChangeNotifier {
   }
 
   void setFriendIds(Iterable<String> ids) {
-    _friendIds = ids.toSet();
+    final next = ids.toSet();
+    if (setEquals(next, _friendIds)) return;
+    _friendIds = next;
+    _notify();
+  }
+
+  /// Your friends, by id, with their names for photo labels.
+  void setFriends(Map<String, String> namesById) {
+    if (setEquals(namesById.keys.toSet(), _friendIds) &&
+        mapEquals(namesById, _names)) {
+      return;
+    }
+    _friendIds = namesById.keys.toSet();
+    _names = Map.unmodifiable(namesById);
     _notify();
   }
 
@@ -206,14 +375,45 @@ class SocialMapState extends ChangeNotifier {
     }
     _notify();
     await _savePhotos();
+    final cloud = MapCloud.current;
+    if (cloud != null && persist && _waiting(photo)) {
+      unawaited(_uploadInBackground(photo, cloud));
+    }
+  }
+
+  Future<void> _uploadInBackground(GalleryPhoto photo, MapCloud cloud) async {
+    try {
+      await _upload(photo, cloud);
+      syncProblem = null;
+      _notify();
+      await _savePhotos();
+    } on Object {
+      syncProblem =
+          'That photo is saved on this phone. It will upload to your account '
+          'when you are back online.';
+      _notify();
+    }
   }
 
   Future<void> deleteLocalPhoto(String id) async {
-    final before = _localPhotos.length;
-    _localPhotos.removeWhere((p) => p.id == id);
-    if (_localPhotos.length == before) return;
+    final index = _localPhotos.indexWhere((p) => p.id == id);
+    if (index < 0) return;
+    final photo = _localPhotos.removeAt(index);
     _notify();
     await _savePhotos();
+    final cloud = MapCloud.current;
+    if (cloud == null || !persist || _waiting(photo)) return;
+    try {
+      await cloud.deletePhoto(photo);
+    } on Object {
+      // Not deleted from the account: put it back and say so.
+      _localPhotos.insert(index.clamp(0, _localPhotos.length), photo);
+      syncProblem =
+          "That photo couldn't be deleted. Check your connection and try "
+          'again.';
+      _notify();
+      await _savePhotos();
+    }
   }
 
   void startPlayback(int totalSteps, void Function(int index) onStep) {
