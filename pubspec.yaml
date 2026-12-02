@@ -30,6 +30,10 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  # The Southeast Asia map package: basemaps, search, directions, gallery
+  # and trails.
+  odyssey_map:
+    path: Maps
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.

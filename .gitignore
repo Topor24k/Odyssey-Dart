@@ -101,3 +101,10 @@ AGENTS.md
 
 # Helper scripts for promo videos, music, icons and data (not needed to run)
 /tool/
+
+# Map package extras: build scripts, example app, source data and notes
+/Maps/tool/
+/Maps/example/
+/Maps/config/
+/Maps/*.kml
+/Maps/*.md

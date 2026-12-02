@@ -8,8 +8,17 @@ abstract final class MapConfig {
     'ROUTING_BASE_URL',
     defaultValue: 'https://api.heigit.org/openrouteservice',
   );
+
+  /// Direct mode only. Leave empty: the routing key lives in the proxy's
+  /// Supabase secrets, never in the app.
   static const routingApiKey = String.fromEnvironment('ROUTING_API_KEY');
-  static const routingProxyUrl = String.fromEnvironment('ROUTING_PROXY_URL');
+
+  /// The Odyssey project's "route" Edge Function. It checks the signed-in
+  /// user, applies the per-user quota and adds the routing key.
+  static const routingProxyUrl = String.fromEnvironment(
+    'ROUTING_PROXY_URL',
+    defaultValue: 'https://utawljlztfnljigduycp.supabase.co/functions/v1/route',
+  );
   static bool? networkOverride;
   static bool get networkEnabled => networkOverride ?? _networkEnabled;
   static const _networkEnabled = bool.fromEnvironment(
@@ -45,6 +54,7 @@ abstract final class MapConfig {
     final style = dark ? 'streets-v2-dark' : 'streets-v2';
     return '$maptilerBase/maps/$style/256/{z}/{x}/{y}.png?key=$maptilerKey';
   }
+
   static Uri externalDirections(double lat, double lng) => Uri.parse(
     externalMapsBase,
   ).replace(queryParameters: {'api': '1', 'destination': '$lat,$lng'});

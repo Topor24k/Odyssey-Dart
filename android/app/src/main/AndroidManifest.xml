@@ -1,6 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Supabase, photos and map tiles come over the internet. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- The map asks for your location only when you use it: directions
+         from where you are, recording a trail, and placing a camera photo. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- allowBackup off: the sign-in session stays on this phone and is
          never copied into cloud backups or device-to-device transfers. -->
     <application
@@ -47,6 +51,11 @@
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
+        </intent>
+        <!-- Directions can hand off to a maps app or the browser. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
         </intent>
     </queries>
 </manifest>

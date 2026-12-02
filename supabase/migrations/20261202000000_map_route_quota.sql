@@ -1,4 +1,9 @@
--- Apply once to the proxy's Supabase project before deploying the function.
+-- Odyssey: a per-user limit for map directions, 30 requests a minute. The
+-- "route" Edge Function (Maps/supabase_functions/route) calls
+-- consume_map_route_request() before asking the routing service, and
+-- refuses when it isn't installed. Run in the Supabase SQL editor before
+-- deploying that function. Safe to run again.
+
 create table if not exists public.map_route_quota (
   user_id uuid primary key references auth.users(id) on delete cascade,
   window_start timestamptz not null,

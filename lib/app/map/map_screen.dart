@@ -2,16 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:odyssey_map/odyssey_map.dart' show OdysseyMapScreen;
 
 import '../../data/app_store.dart';
 import '../../data/models.dart';
-import '../../data/place_search.dart';
 import '../../theme/odyssey_theme.dart';
 import '../../widgets/kit.dart';
 import '../../widgets/map_bits.dart';
 import '../../widgets/motion.dart';
 import '../../widgets/photo.dart';
-import '../../widgets/place_search_bar.dart';
 import '../../widgets/ui.dart';
 import '../app_shell.dart';
 import '../plans/plan_screen.dart' show showNewPlan;
@@ -21,18 +20,27 @@ import '../stories/story_editor.dart';
 /// One map everyone shares: stories pinned where they happened, and plans
 /// drawn as routes. Show everyone's, just your friends', or just yours.
 /// Pick one on the map or in the cards below; open it to read it in full.
+///
+/// The map itself comes from the odyssey_map package: its basemaps, search,
+/// directions, gallery, trails and map tools sit around the top and right.
 class MapScreen extends StatefulWidget {
-  const MapScreen({super.key});
+  const MapScreen({super.key, this.active = true});
+
+  /// Whether the Map tab is showing. A hidden map stops loading tiles.
+  final bool active;
 
   @override
   State<MapScreen> createState() => _MapScreenState();
 }
 
 class _MapScreenState extends State<MapScreen> {
-  static const _fitPadding = EdgeInsets.fromLTRB(32, 120, 88, 220);
+  /// Keeps fitted stories and plans clear of the search and controls at the
+  /// top and the filters and cards at the bottom.
+  static const _fitPadding = EdgeInsets.fromLTRB(32, 170, 80, 320);
 
-  /// Room for the search bar and filters above a searched place.
-  static const _foundPadding = EdgeInsets.fromLTRB(40, 200, 96, 240);
+  /// The cards strip, and the filter row above it.
+  static const _cardHeight = 96.0;
+  static const _filterHeight = 48.0;
 
   final _store = AppStore.instance;
   final _map = MapController();
@@ -40,7 +48,12 @@ class _MapScreenState extends State<MapScreen> {
   int _mode = 0; // 0 stories, 1 plans
   int _who = 0; // 0 everyone, 1 friends, 2 yours
   int _index = 0;
-  PlaceResult? _found; // the place last picked in search
+
+  /// The map can only be moved once it's on screen.
+  bool _mapReady = false;
+
+  /// Directions are open: the cards and filters step aside for them.
+  bool _routing = false;
 
   @override
   void initState() {
@@ -49,11 +62,23 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant MapScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // A hidden map is taken down; it calls _onMapReady again when shown.
+    if (!widget.active) _mapReady = false;
+  }
+
+  @override
   void dispose() {
     _store.mapFocus.removeListener(_focusRequested);
     _map.dispose();
     _cards.dispose();
     super.dispose();
+  }
+
+  void _onMapReady() {
+    _mapReady = true;
+    _focusRequested();
   }
 
   /// Whether a post by these people passes the Everyone / Friends / Yours
@@ -79,6 +104,8 @@ class _MapScreenState extends State<MapScreen> {
   int get _count => _mode == 0 ? _stories.length : _plans.length;
 
   void _focusRequested() {
+    // Wait until the map is showing; _onMapReady comes back here.
+    if (!widget.active || !_mapReady) return;
     final id = _store.mapFocus.value;
     if (id == null) return;
     _store.mapFocus.value = null;
@@ -115,6 +142,7 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   void _show(int i) {
+    if (!_mapReady) return;
     if (_mode == 0) {
       _map.move(_stories[i].point, 7);
     } else {
@@ -142,32 +170,16 @@ class _MapScreenState extends State<MapScreen> {
     if (_count > 0) _show(0);
   }
 
-  /// Shows a searched place: a whole city or island fitted on screen, or a
-  /// close-up of one spot, with a pin on it.
-  void _showFound(PlaceResult place) {
-    setState(() => _found = place);
-    if (place.isArea) {
-      _map.fitCamera(
-        CameraFit.bounds(
-          bounds: place.extent!,
-          padding: _foundPadding,
-          maxZoom: 16,
-        ),
-      );
-    } else {
-      _map.move(place.point, place.zoom);
-    }
-  }
-
   /// Opens up a group of pins: zooms in until they stand apart.
   void _zoomInto(List<LatLng> points) {
+    if (!_mapReady) return;
     final bounds = LatLngBounds.fromPoints(points);
     final close =
         (bounds.north - bounds.south).abs() < 0.02 &&
         (bounds.east - bounds.west).abs() < 0.02;
     if (close) {
       final c = _map.camera;
-      _map.move(bounds.center, (c.zoom + 3).clamp(seaMinZoom, 17));
+      _map.move(bounds.center, (c.zoom + 3).clamp(3, 16));
     } else {
       _map.fitCamera(
         CameraFit.bounds(bounds: bounds, padding: _fitPadding, maxZoom: 16),
@@ -196,29 +208,26 @@ class _MapScreenState extends State<MapScreen> {
             ? plans[index]
             : null;
         final top = MediaQuery.paddingOf(context).top;
-        // The cards sit just above the floating dock.
+        // The cards sit just above the floating dock, the filters just
+        // above the cards, and the map's info button just above those.
         final cardBottom = navClearance(context) - 12;
+        final infoBottom = cardBottom + _cardHeight + 8 + _filterHeight + 10;
         return Stack(
           children: [
-            FlutterMap(
+            OdysseyMapScreen(
               mapController: _map,
-              options: MapOptions(
-                initialCameraFit: CameraFit.bounds(
-                  bounds: seaRegion,
-                  padding: _fitPadding,
-                ),
-                // Where the map sits until it knows its size and can fit.
-                initialCenter: seaRegion.center,
-                minZoom: seaMinZoom,
-                maxZoom: 17,
-                cameraConstraint: seaConstraint,
-                backgroundColor: mapWater,
-                interactionOptions: const InteractionOptions(
-                  flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
-                ),
-              ),
-              children: [
-                const PosterTiles(),
+              active: widget.active,
+              onMapReady: _onMapReady,
+              onDirectionsChanged: (open) {
+                if (!mounted) return;
+                setState(() => _routing = open);
+                // The directions panel needs the bottom of the screen too.
+                HideDockNotification(open).dispatch(context);
+              },
+              theme: Theme.of(context),
+              controlsTop: top + 12,
+              attributionBottom: infoBottom,
+              layers: [
                 if (selectedPlan != null)
                   PolylineLayer(
                     polylines: [
@@ -279,36 +288,22 @@ class _MapScreenState extends State<MapScreen> {
                     onZoomInto: _zoomInto,
                   ),
                 ],
-                if (_found != null)
-                  MarkerLayer(
-                    markers: [
-                      Marker(
-                        point: _found!.point,
-                        width: 220,
-                        height: 92,
-                        alignment: Alignment.topCenter,
-                        child: _FoundPin(
-                          key: ValueKey(_found),
-                          name: _found!.name,
-                        ),
-                      ),
-                    ],
-                  ),
               ],
             ),
             // A soft wash behind the status bar, so its icons read
-            // over any part of the map.
+            // over any part of the map. It fades out above the search.
             Positioned(
               left: 0,
               right: 0,
               top: 0,
-              height: top + 32,
+              height: top + 10,
               child: IgnorePointer(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topCenter,
                       end: Alignment.bottomCenter,
+                      stops: const [0.6, 1],
                       colors: [
                         AppColors.background.withValues(alpha: 0.75),
                         AppColors.background.withValues(alpha: 0),
@@ -318,130 +313,108 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ),
             ),
-            // Filters: stories or plans, then whose, under the search.
-            Positioned(
-              left: 16,
-              top: top + 12 + 56 + 10,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Semantics(
-                    container: true,
-                    label: 'Show on the map',
-                    child: DecoratedBox(
-                      decoration: ShapeDecoration(
-                        shape: const StadiumBorder(),
-                        shadows: AppShadow.e1,
-                      ),
-                      child: SizedBox(
-                        width: 240,
-                        child: SegmentedControl(
-                          options: [
-                            'Stories · ${stories.length}',
-                            'Plans · ${plans.length}',
-                          ],
-                          selected: _mode,
-                          onChanged: _setMode,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  _WhoChips(selected: _who, onChanged: _setWho),
-                ],
-              ),
-            ),
-            // Pin a place, then the map controls under it.
+            // Pin a place, beside the map's search.
             Positioned(
               right: 16,
               top: top + 12,
-              child: Column(
-                children: [
-                  _PinButton(onTap: () => startStory(context)),
-                  const SizedBox(height: 12),
-                  MapZoomControls(
-                    map: _map,
-                    onFit: () => _map.fitCamera(
-                      CameraFit.bounds(bounds: seaRegion, padding: _fitPadding),
-                    ),
-                  ),
-                ],
-              ),
+              child: _PinButton(onTap: () => startStory(context)),
             ),
-            // Search, beside the pin button. Drawn last of the top row so
-            // its results cover the filters beneath.
-            Positioned(
-              left: 16,
-              right: 16 + 56 + 12,
-              top: top + 12,
-              child: PlaceSearchBar(
-                hint: 'Search a place',
-                near: () => _map.camera.center,
-                onSelected: _showFound,
-                onCleared: () => setState(() => _found = null),
-              ),
-            ),
-            // The credit button sits just above the cards (or the empty
-            // card, which can be taller), never over the map's middle.
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: cardBottom,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Padding(
-                    padding: EdgeInsets.only(left: 16),
-                    child: MapCredit(),
-                  ),
-                  const SizedBox(height: 8),
-                  if (_count == 0)
-                    _EmptyCard(
-                      mode: _mode,
-                      who: _who,
-                      onShowEveryone: () => _setWho(0),
-                      onPin: () => startStory(context),
-                      onPlan: () => showNewPlan(context),
-                    )
-                  else
+            // Stories or plans, and whose, right above the cards they
+            // filter. Directions take this space while they're open.
+            if (widget.active && !_routing)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: cardBottom,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     SizedBox(
-                      height: 96,
-                      child: PageView.builder(
-                        controller: _cards,
-                        itemCount: _count,
-                        onPageChanged: _select,
-                        itemBuilder: (context, i) => Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          child: _mode == 0
-                              ? _MapCard(
-                                  photo: stories[i].cover,
-                                  title: stories[i].title,
-                                  line:
-                                      '${stories[i].place} · '
-                                      '${_store.person(stories[i].authorId).firstName}',
-                                  kind: stories[i].categories.isEmpty
-                                      ? 'Story'
-                                      : 'Story · ${stories[i].categories.first.label}',
-                                  onTap: () =>
-                                      openStory(context, stories[i].id),
-                                )
-                              : _MapCard(
-                                  photo: plans[i].cover,
-                                  title: plans[i].title,
-                                  line:
-                                      '${plans[i].days.length} days · '
-                                      '${plans[i].stops.length} stops · '
-                                      '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
-                                  kind: 'Plan',
-                                  onTap: () => openPlan(context, plans[i].id),
+                      height: _filterHeight,
+                      child: SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Row(
+                          children: [
+                            Semantics(
+                              container: true,
+                              label: 'Show on the map',
+                              child: DecoratedBox(
+                                decoration: ShapeDecoration(
+                                  shape: const StadiumBorder(),
+                                  shadows: AppShadow.e1,
                                 ),
+                                child: SizedBox(
+                                  width: 240,
+                                  child: SegmentedControl(
+                                    options: [
+                                      'Stories · ${stories.length}',
+                                      'Plans · ${plans.length}',
+                                    ],
+                                    selected: _mode,
+                                    onChanged: _setMode,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            _WhoChips(selected: _who, onChanged: _setWho),
+                          ],
                         ),
                       ),
                     ),
-                ],
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: _cardHeight,
+                      child: _count == 0
+                          ? Align(
+                              alignment: Alignment.bottomCenter,
+                              child: _EmptyCard(
+                                mode: _mode,
+                                who: _who,
+                                onShowEveryone: () => _setWho(0),
+                                onPin: () => startStory(context),
+                                onPlan: () => showNewPlan(context),
+                              ),
+                            )
+                          : PageView.builder(
+                              controller: _cards,
+                              itemCount: _count,
+                              onPageChanged: _select,
+                              itemBuilder: (context, i) => Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                ),
+                                child: _mode == 0
+                                    ? _MapCard(
+                                        photo: stories[i].cover,
+                                        title: stories[i].title,
+                                        line:
+                                            '${stories[i].place} · '
+                                            '${_store.person(stories[i].authorId).firstName}',
+                                        kind: stories[i].categories.isEmpty
+                                            ? 'Story'
+                                            : 'Story · ${stories[i].categories.first.label}',
+                                        onTap: () =>
+                                            openStory(context, stories[i].id),
+                                      )
+                                    : _MapCard(
+                                        photo: plans[i].cover,
+                                        title: plans[i].title,
+                                        line:
+                                            '${plans[i].days.length} days · '
+                                            '${plans[i].stops.length} stops · '
+                                            '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
+                                        kind: 'Plan',
+                                        onTap: () =>
+                                            openPlan(context, plans[i].id),
+                                      ),
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
               ),
-            ),
           ],
         );
       },
@@ -529,62 +502,6 @@ class _WhoChips extends StatelessWidget {
               ),
             ),
         ],
-      ),
-    );
-  }
-}
-
-/// The pin on a place found by search, with its name above it.
-class _FoundPin extends StatelessWidget {
-  const _FoundPin({super.key, required this.name});
-
-  final String name;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      label: 'Search result: $name',
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(begin: 0, end: 1),
-        duration: const Duration(milliseconds: 520),
-        curve: Curves.bounceOut,
-        builder: (context, t, child) =>
-            Transform.translate(offset: Offset(0, (1 - t) * -36), child: child),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 210),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 6,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.foreground,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: AppShadow.e1,
-                ),
-                child: Text(
-                  name,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: OdysseyType.sans(
-                    13,
-                    color: AppColors.background,
-                    weight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-            Icon(
-              Icons.location_on_rounded,
-              size: 44,
-              color: AppColors.foreground,
-              shadows: const [Shadow(color: Color(0x55000000), blurRadius: 6)],
-            ),
-          ],
-        ),
       ),
     );
   }

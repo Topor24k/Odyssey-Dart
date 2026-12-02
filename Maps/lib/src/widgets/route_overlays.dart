@@ -22,9 +22,11 @@ List<Widget> routeOverlays(
           constraints: BoxConstraints(
             maxWidth: 360,
             maxHeight:
+                // Ends above the map info button, which sits 90 px up
+                // while directions are open.
                 (MediaQuery.sizeOf(context).height -
                         _top(context, controlsTop) -
-                        110)
+                        140)
                     .clamp(120, 650),
           ),
           child: DirectionsPanel(planner: planner, data: data),

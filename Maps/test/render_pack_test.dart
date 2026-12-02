@@ -101,6 +101,7 @@ void main() {
                 progress.queued == 0) ||
             attempt == 99) {
           final png = await image.toByteData(format: ui.ImageByteFormat.png);
+          await Directory('${bundle.root}/.data').create(recursive: true);
           await File('${bundle.root}/.data/offline_preview.png').writeAsBytes(
             png!.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes),
           );

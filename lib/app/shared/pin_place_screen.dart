@@ -156,7 +156,11 @@ class _PinPlaceScreenState extends State<_PinPlaceScreen> {
                     interactionOptions: const InteractionOptions(
                       flags: InteractiveFlag.all & ~InteractiveFlag.rotate,
                     ),
-                    onTap: (_, point) => _drop(point),
+                    // Pins only land inside Southeast Asia, which the
+                    // map covers.
+                    onTap: (_, point) {
+                      if (seaRegion.contains(point)) _drop(point);
+                    },
                   ),
                   children: [
                     const PosterTiles(),

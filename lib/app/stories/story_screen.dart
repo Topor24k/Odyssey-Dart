@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:odyssey_map/odyssey_map.dart' show GetDirectionsButton;
 
 import '../../data/app_store.dart';
 import '../../data/models.dart';
@@ -264,6 +265,11 @@ class _Article extends StatelessWidget {
               ),
             ),
           ),
+        ),
+        // Directions from where you are to where this happened.
+        Align(
+          alignment: Alignment.centerLeft,
+          child: GetDirectionsButton(story.point, label: story.place),
         ),
         const Divider(height: 28),
         for (final b in story.blocks)

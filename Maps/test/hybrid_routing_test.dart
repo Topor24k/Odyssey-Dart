@@ -146,6 +146,8 @@ void main() {
         enabled: true,
         baseUrl: 'https://api.heigit.org',
         apiKey: 'test-only',
+        // Direct mode: the app's default is the Supabase proxy.
+        proxyUrl: '',
         client: client,
         limiter: RoutingRateLimit(),
       );
@@ -166,48 +168,59 @@ void main() {
     }
     expect(limiter.take, throwsA(isA<RouteApiFailure>()));
   });
-  test('missing routing config returns actionable straight-line fallback with no ETA', () async {
-    final api = ApiRoutingProvider(
-      enabled: true,
-      baseUrl: '',
-      apiKey: '',
-      proxyUrl: '',
-      limiter: RoutingRateLimit(),
-    );
-    expect(api.isConfigured, isFalse);
-    final r = await HybridRoutingProvider(
-      local: FakeRouter('local', fail: true),
-      api: api,
-      cache: RouteCache(persist: false),
-    ).route(from, outside, TravelMode.drive);
-    expect(r.isStraightLine, isTrue);
-    expect(r.seconds, 0);
-    expect(r.notice, contains('ROUTING_PROXY_URL'));
-  });
-  test('disconnected island / ORS 2009 returns labelled straight-line with no ETA', () async {
-    final api = ApiRoutingProvider(
-      enabled: true,
-      baseUrl: 'https://api.heigit.org',
-      apiKey: 'test-only',
-      limiter: RoutingRateLimit(),
-      client: MockClient(
-        (_) async => http.Response(
-          jsonEncode({
-            'error': {'code': 2009, 'message': 'Route could not be found'},
-          }),
-          404,
+  test(
+    'missing routing config returns actionable straight-line fallback with no ETA',
+    () async {
+      final api = ApiRoutingProvider(
+        enabled: true,
+        baseUrl: '',
+        apiKey: '',
+        proxyUrl: '',
+        limiter: RoutingRateLimit(),
+      );
+      expect(api.isConfigured, isFalse);
+      final r = await HybridRoutingProvider(
+        local: FakeRouter('local', fail: true),
+        api: api,
+        cache: RouteCache(persist: false),
+      ).route(from, outside, TravelMode.drive);
+      expect(r.isStraightLine, isTrue);
+      expect(r.seconds, 0);
+      expect(r.notice, contains('ROUTING_PROXY_URL'));
+    },
+  );
+  test(
+    'disconnected island / ORS 2009 returns labelled straight-line with no ETA',
+    () async {
+      final api = ApiRoutingProvider(
+        enabled: true,
+        baseUrl: 'https://api.heigit.org',
+        apiKey: 'test-only',
+        limiter: RoutingRateLimit(),
+        client: MockClient(
+          (_) async => http.Response(
+            jsonEncode({
+              'error': {'code': 2009, 'message': 'Route could not be found'},
+            }),
+            404,
+          ),
         ),
-      ),
-    );
-    final r = await HybridRoutingProvider(
-      local: FakeRouter('local', fail: true),
-      api: api,
-      cache: RouteCache(persist: false),
-    ).route(const LatLng(14.5995, 120.9842), const LatLng(10.3157, 123.8854), TravelMode.drive);
-    expect(r.isStraightLine, isTrue);
-    expect(r.seconds, 0);
-    expect(r.notice, 'No road route (ferry/flight may be needed)');
-  });
+      );
+      final r =
+          await HybridRoutingProvider(
+            local: FakeRouter('local', fail: true),
+            api: api,
+            cache: RouteCache(persist: false),
+          ).route(
+            const LatLng(14.5995, 120.9842),
+            const LatLng(10.3157, 123.8854),
+            TravelMode.drive,
+          );
+      expect(r.isStraightLine, isTrue);
+      expect(r.seconds, 0);
+      expect(r.notice, 'No road route (ferry/flight may be needed)');
+    },
+  );
   test('MapConfig.tiles adapts to light, dark, and satellite styles', () {
     expect(MapConfig.tiles(false, dark: false), contains('/maps/streets-v2/'));
     expect(
@@ -216,4 +229,65 @@ void main() {
     );
     expect(MapConfig.tiles(true, dark: true), contains('/maps/hybrid/'));
   });
+
+  test('the app routes through the Odyssey proxy, with no key in the app', () {
+    expect(
+      MapConfig.routingProxyUrl,
+      'https://utawljlztfnljigduycp.supabase.co/functions/v1/route',
+    );
+    expect(MapConfig.routingApiKey, isEmpty);
+    expect(MapConfig.hasRoutingConfig, isTrue);
+  });
+  test(
+    'proxy mode sends the signed-in token and profile, never a key',
+    () async {
+      late http.Request seen;
+      final api = ApiRoutingProvider(
+        enabled: true,
+        proxyUrl: 'https://example.supabase.co/functions/v1/route',
+        apiKey: '',
+        token: () async => 'user-session-token',
+        limiter: RoutingRateLimit(),
+        client: MockClient((request) async {
+          seen = request;
+          return http.Response(
+            jsonEncode({
+              'features': [
+                {
+                  'geometry': {
+                    'type': 'LineString',
+                    'coordinates': [
+                      [120.973, 14.59],
+                      [120.98, 14.58],
+                    ],
+                  },
+                  'properties': {
+                    'summary': {'distance': 1200, 'duration': 900},
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+      final result = await api.route(
+        const LatLng(14.59, 120.973),
+        const LatLng(14.58, 120.98),
+        TravelMode.walk,
+      );
+      expect(
+        seen.url.toString(),
+        'https://example.supabase.co/functions/v1/route',
+      );
+      expect(seen.headers['Authorization'], 'Bearer user-session-token');
+      final body = jsonDecode(seen.body) as Map<String, Object?>;
+      expect(body['profile'], 'foot-walking');
+      expect(body['coordinates'], [
+        [120.973, 14.59],
+        [120.98, 14.58],
+      ]);
+      expect(result.isStraightLine, isFalse);
+    },
+  );
 }

@@ -59,6 +59,7 @@ void main() {
           final bytes = (await image.toByteData(
             format: ui.ImageByteFormat.png,
           ))!;
+          await Directory('${bundle.root}/.data').create(recursive: true);
           await File('${bundle.root}/.data/$name.png').writeAsBytes(
             bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes),
           );

@@ -1,0 +1,3 @@
+# The offline pack must stay byte-for-byte as built: its manifest records
+# the exact size. Never convert line endings in it.
+assets/** -text

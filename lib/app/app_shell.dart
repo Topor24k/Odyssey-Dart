@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
 import 'package:flutter/services.dart';
+import 'package:odyssey_map/odyssey_map.dart'
+    show JourneyTrailController, MapGalleryPage;
 
 import '../data/app_store.dart';
 import '../theme/odyssey_theme.dart';
@@ -25,6 +27,14 @@ double navClearance(BuildContext context) {
   return _dockHeight + 16 + MediaQuery.paddingOf(context).bottom + 24;
 }
 
+/// Asks the floating dock to step aside on the Map tab (or come back), e.g.
+/// while the map's directions panel needs the bottom of the screen.
+class HideDockNotification extends Notification {
+  const HideDockNotification(this.hidden);
+
+  final bool hidden;
+}
+
 /// The signed-in app: Home and the Map, with a floating ink dock. Its lime
 /// centre button fans out the three things you can make. On a tablet or
 /// desktop the dock becomes a sidebar with every destination.
@@ -39,7 +49,13 @@ class _AppShellState extends State<AppShell>
     with SingleTickerProviderStateMixin {
   final _store = AppStore.instance;
   late int _index = _store.tab.value.clamp(0, 1);
+
+  /// The map is built the first time its tab opens, not at sign-in.
+  late bool _mapOpened = _index == 1;
   bool _dockHidden = false;
+
+  /// The map asked for the dock to step aside (its directions are open).
+  bool _mapWantsDockAway = false;
   late final _fan = AnimationController(vsync: this, duration: AppMotion.enter);
 
   @override
@@ -96,6 +112,7 @@ class _AppShellState extends State<AppShell>
     if (i == _index) return;
     setState(() {
       _index = i;
+      if (i == 1) _mapOpened = true;
       _dockHidden = false;
     });
   }
@@ -141,11 +158,15 @@ class _AppShellState extends State<AppShell>
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= _wide;
     // Both tabs stay alive so they keep their place, but the hidden one
-    // stops its animations and each repaints in its own layer.
+    // stops its animations and each repaints in its own layer. The map
+    // also stops loading tiles while hidden.
     final pages = IndexedStack(
       index: _index,
       children: [
-        for (final (i, page) in const [HomeScreen(), MapScreen()].indexed)
+        for (final (i, page) in [
+          const HomeScreen(),
+          _mapOpened ? MapScreen(active: _index == 1) : const SizedBox.shrink(),
+        ].indexed)
           TickerMode(
             enabled: i == _index,
             child: RepaintBoundary(child: page),
@@ -173,59 +194,72 @@ class _AppShellState extends State<AppShell>
                   Expanded(child: pages),
                 ],
               )
-            : NotificationListener<UserScrollNotification>(
-                onNotification: _onScroll,
-                child: Stack(
-                  children: [
-                    pages,
-                    // The fan's backdrop: a tint that fades in. (A live blur
-                    // of the whole screen costs too much on most phones.)
-                    AnimatedBuilder(
-                      animation: _fan,
-                      builder: (context, _) => _fan.value == 0
-                          ? const SizedBox.shrink()
-                          : Positioned.fill(
-                              child: GestureDetector(
-                                onTap: _fan.reverse,
-                                child: ColoredBox(
-                                  color: AppColors.background.withValues(
-                                    alpha: 0.86 * _fan.value,
+            : NotificationListener<HideDockNotification>(
+                onNotification: (n) {
+                  if (n.hidden != _mapWantsDockAway) {
+                    setState(() => _mapWantsDockAway = n.hidden);
+                  }
+                  return true;
+                },
+                child: NotificationListener<UserScrollNotification>(
+                  onNotification: _onScroll,
+                  child: Stack(
+                    children: [
+                      pages,
+                      // The fan's backdrop: a tint that fades in. (A live blur
+                      // of the whole screen costs too much on most phones.)
+                      AnimatedBuilder(
+                        animation: _fan,
+                        builder: (context, _) => _fan.value == 0
+                            ? const SizedBox.shrink()
+                            : Positioned.fill(
+                                child: GestureDetector(
+                                  onTap: _fan.reverse,
+                                  child: ColoredBox(
+                                    color: AppColors.background.withValues(
+                                      alpha: 0.86 * _fan.value,
+                                    ),
                                   ),
                                 ),
                               ),
+                      ),
+                      _Fan(
+                        controller: _fan,
+                        creations: _creations,
+                        onPick: _create,
+                      ),
+                      Positioned(
+                        left: 0,
+                        right: 0,
+                        bottom: 16 + MediaQuery.paddingOf(context).bottom,
+                        child: Center(
+                          child: AnimatedBuilder(
+                            animation: _fan,
+                            builder: (context, child) => AnimatedSlide(
+                              offset: Offset(
+                                0,
+                                (_dockHidden ||
+                                            (_mapWantsDockAway &&
+                                                _index == 1)) &&
+                                        _fan.value == 0
+                                    ? 2
+                                    : 0,
+                              ),
+                              duration: AppMotion.enter,
+                              curve: AppMotion.ease,
+                              child: child,
                             ),
-                    ),
-                    _Fan(
-                      controller: _fan,
-                      creations: _creations,
-                      onPick: _create,
-                    ),
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      bottom: 16 + MediaQuery.paddingOf(context).bottom,
-                      child: Center(
-                        child: AnimatedBuilder(
-                          animation: _fan,
-                          builder: (context, child) => AnimatedSlide(
-                            offset: Offset(
-                              0,
-                              _dockHidden && _fan.value == 0 ? 2 : 0,
+                            child: _Dock(
+                              index: _index,
+                              fan: _fan,
+                              onSelect: _select,
+                              onCreate: _toggleFan,
                             ),
-                            duration: AppMotion.enter,
-                            curve: AppMotion.ease,
-                            child: child,
-                          ),
-                          child: _Dock(
-                            index: _index,
-                            fan: _fan,
-                            onSelect: _select,
-                            onCreate: _toggleFan,
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
       ),
@@ -548,6 +582,17 @@ class _Sidebar extends StatelessWidget {
           ),
           item(Icons.home_rounded, 'Home', index == 0, () => onSelect(0)),
           item(Icons.map_rounded, 'Map', index == 1, () => onSelect(1)),
+          item(
+            Icons.photo_library_outlined,
+            'Map Gallery',
+            false,
+            () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) =>
+                    MapGalleryPage(journey: JourneyTrailController.shared),
+              ),
+            ),
+          ),
           item(
             Icons.auto_stories_outlined,
             'Stories',

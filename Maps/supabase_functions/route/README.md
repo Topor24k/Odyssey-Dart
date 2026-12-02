@@ -1,7 +1,7 @@
 # Deployable routing proxy
 
 Deploy index.ts as a Supabase Edge Function named route on the host's auth project.
-Apply schema.sql first. It provides an atomic 30 requests/minute/user quota.
+Apply supabase/migrations/20261202000000_map_route_quota.sql first. It provides an atomic 30 requests/minute/user quota.
 The function fails closed when that quota RPC has not been installed.
 
 Required server environment:
