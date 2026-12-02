@@ -22,7 +22,6 @@ class OdysseyMapScreen extends StatefulWidget {
     this.theme,
     this.mapController,
     this.layers = const [],
-    this.showZoomControls = true,
     this.controlsTop = 16,
     this.attributionBottom = 16,
     this.onMapReady,
@@ -35,14 +34,27 @@ class OdysseyMapScreen extends StatefulWidget {
     this.galleryRepository,
     this.chrome = true,
     this.onTap,
+    this.onEmptyTap,
+    this.onSearchActive,
+    this.onPinHere,
   });
 
-  /// Whether search, actions and controls show over the map.
+  /// Whether search and actions show over the map.
   final bool chrome;
 
-  /// When set, taps on the map go here instead (e.g. the host placing a
-  /// story's pin), and long-press does nothing.
+  /// When set, every tap on the map goes here instead (e.g. while the
+  /// host moves a new story's pin).
   final ValueChanged<LatLng>? onTap;
+
+  /// A tap on the map when nothing is open to close: the host's turn
+  /// (Odyssey pins a story there).
+  final ValueChanged<LatLng>? onEmptyTap;
+
+  /// Told when search results start or stop showing.
+  final ValueChanged<bool>? onSearchActive;
+
+  /// When set, a searched place's card offers to pin a story there.
+  final void Function(LatLng point, String name)? onPinHere;
   final RouteEndpoint? initialDestination, initialOrigin;
   final RoutingProvider? routingProvider;
   final GalleryPhotoRepository? galleryRepository;
@@ -50,7 +62,6 @@ class OdysseyMapScreen extends StatefulWidget {
   final ThemeData? theme;
   final MapController? mapController;
   final List<Widget> layers;
-  final bool showZoomControls;
   final double controlsTop;
   final double attributionBottom;
   final VoidCallback? onMapReady;
@@ -88,6 +99,10 @@ class _OdysseyMapScreenState extends State<OdysseyMapScreen> {
   final _drawing = MapDrawingController();
   bool _directionsOpened = false;
   bool _toolsOpen = false;
+
+  /// Whether the actions under the search (Directions, Gallery, Tools)
+  /// are showing. Hidden until asked for.
+  bool _actionsOpen = false;
   bool _satellite = false;
   void _routingChanged() {
     if (_directionsOpened == _planner.opened) return;
@@ -142,14 +157,6 @@ class _OdysseyMapScreenState extends State<OdysseyMapScreen> {
     super.dispose();
   }
 
-  /// Opens the save form for a spot on the map.
-  void _saveSpot(LatLng point) {
-    if (widget.onTap != null || _drawing.drawing) return;
-    if (!odysseySeaBounds.contains(point)) return;
-    FocusScope.of(context).unfocus();
-    _actions.edit(context, point);
-  }
-
   @override
   Widget build(BuildContext context) {
     final base = widget.theme ?? Theme.of(context);
@@ -182,6 +189,16 @@ class _OdysseyMapScreenState extends State<OdysseyMapScreen> {
       toolsOpen: _toolsOpen,
       satellite: _satellite,
       onSetSatellite: (v) => setState(() => _satellite = v),
+      actionsOpen: _actionsOpen,
+      onToggleActions: () => setState(() {
+        _actionsOpen = !_actionsOpen;
+        // Hiding the actions also closes the panel opened from them.
+        if (!_actionsOpen) _toolsOpen = false;
+      }),
+      onSearchActive: widget.onSearchActive,
+      onPinHere: widget.onPinHere == null
+          ? null
+          : (pick) => widget.onPinHere!(pick.point, pick.name),
       onToggleTools: () {
         if (!_toolsOpen) {
           if (_planner.opened) _planner.close();
@@ -204,7 +221,6 @@ class _OdysseyMapScreenState extends State<OdysseyMapScreen> {
       pick: _pick,
       candidate: _candidate,
       galleryRepository: widget.galleryRepository,
-      showZoomControls: widget.showZoomControls,
       controlsTop: widget.controlsTop,
       attributionBottom: widget.attributionBottom,
       options: MapOptions(
@@ -241,18 +257,20 @@ class _OdysseyMapScreenState extends State<OdysseyMapScreen> {
           }
           if (_drawing.consumeTap(point)) return;
           if (_planner.consumeTap(point)) return;
-          // A plain tap only clears: the search, and any picked place.
           FocusScope.of(context).unfocus();
-          if (_pick != null || _candidate != null) {
+          // A tap first closes what's open: a picked place, the actions.
+          if (_pick != null || _candidate != null || _actionsOpen) {
             setState(() {
               _pick = null;
               _candidate = null;
+              _actionsOpen = false;
+              _toolsOpen = false;
             });
+            return;
           }
+          if (_planner.opened) return;
+          if (odysseySeaBounds.contains(point)) widget.onEmptyTap?.call(point);
         },
-        // Press and hold (or right-click, with a mouse) to save a spot.
-        onLongPress: (_, point) => _saveSpot(point),
-        onSecondaryTap: (_, point) => _saveSpot(point),
       ),
     );
   }

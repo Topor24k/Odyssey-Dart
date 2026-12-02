@@ -15,7 +15,6 @@ import 'map/map_screen.dart';
 import 'plans/plan_sheets.dart';
 import 'routes.dart';
 import 'schedule/schedule_screen.dart';
-import 'stories/story_editor.dart';
 
 const _dockHeight = 64.0;
 const _wide = 1024.0;
@@ -148,8 +147,9 @@ class _AppShellState extends State<AppShell>
     action();
   }
 
+  /// What the centre button makes. Stories start on the map itself: tap
+  /// it where it happened.
   List<(IconData, String, Future<void> Function())> get _creations => [
-    (Icons.edit_outlined, 'Story', () => startStory(context)),
     (Icons.route_outlined, 'Plan', () => showNewPlan(context)),
     (Icons.event_outlined, 'Schedule', () => showScheduleEditor(context)),
   ];
@@ -345,7 +345,7 @@ class _Dock extends StatelessWidget {
           const SizedBox(width: 12),
           Semantics(
             button: true,
-            label: 'Create a story, plan or schedule item',
+            label: 'Create a plan or schedule item',
             excludeSemantics: true,
             child: Press(
               child: Material(
@@ -409,7 +409,11 @@ class _Fan extends StatelessWidget {
               Builder(
                 builder: (context) {
                   // Spread across an arc from upper left to upper right.
-                  final angle = math.pi * (0.82 - 0.32 * i);
+                  // Spread evenly over the same arc, however many there are.
+                  final n = creations.length;
+                  final angle = n == 1
+                      ? math.pi / 2
+                      : math.pi * (0.82 - 0.64 * i / (n - 1));
                   final delay = i * 0.12;
                   final t = reduce
                       ? controller.value

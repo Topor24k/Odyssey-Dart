@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:odyssey_map/odyssey_map.dart' show OdysseyMapScreen;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/app_store.dart';
 import '../../data/models.dart';
@@ -24,8 +27,10 @@ import '../stories/story_editor.dart';
 /// drawn as routes. Show everyone's, just your friends', or just yours.
 /// Pick one on the map or in the cards below; open it to read it in full.
 ///
-/// The map itself comes from the odyssey_map package: its basemaps, search,
-/// directions, gallery, trails and map tools sit around the top and right.
+/// The map comes first. At rest there is only the search at the top and
+/// one small bar at the bottom: the stories and plans cards, the map's
+/// actions and the filters open only when asked for. Tap the map to pin a
+/// story right there.
 class MapScreen extends StatefulWidget {
   const MapScreen({super.key, this.active = true});
 
@@ -41,9 +46,10 @@ class _MapScreenState extends State<MapScreen> {
   /// top and the filters and cards at the bottom.
   static const _fitPadding = EdgeInsets.fromLTRB(32, 170, 80, 320);
 
-  /// The cards strip, and the filter row above it.
+  /// The cards strip, the "whose" row above it, and the bar on top.
   static const _cardHeight = 96.0;
-  static const _filterHeight = 48.0;
+  static const _whoHeight = 36.0;
+  static const _barHeight = 48.0;
 
   final _store = AppStore.instance;
   final _map = MapController();
@@ -55,8 +61,19 @@ class _MapScreenState extends State<MapScreen> {
   /// The map can only be moved once it's on screen.
   bool _mapReady = false;
 
-  /// Directions are open: the cards and filters step aside for them.
+  /// Directions are open: the bottom bar steps aside for them.
   bool _routing = false;
+
+  /// The stories or plans cards are showing (only when asked for).
+  bool _cardsOpen = false;
+
+  /// Search results are showing: the bottom bar steps aside for them.
+  bool _searching = false;
+
+  /// "Tap the map to pin a story", shown briefly on the first few visits.
+  bool _hint = false;
+  Timer? _hintTimer;
+  static const _hintKey = 'odyssey.map.pinHint.v1';
 
   /// Placing a new story's pin, right here on the map.
   bool _pinning = false;
@@ -88,6 +105,7 @@ class _MapScreenState extends State<MapScreen> {
     _store.mapFocus.removeListener(_focusRequested);
     _store.pinRequested.removeListener(_pinRequested);
     _pinName.dispose();
+    _hintTimer?.cancel();
     _map.dispose();
     _cards.dispose();
     super.dispose();
@@ -97,6 +115,43 @@ class _MapScreenState extends State<MapScreen> {
     _mapReady = true;
     _focusRequested();
     _pinRequested();
+    _maybeHint();
+  }
+
+  /// Shows how to pin, for a few seconds, the first three times.
+  Future<void> _maybeHint() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final seen = prefs.getInt(_hintKey) ?? 0;
+      if (seen >= 3 || !mounted || _pinning) return;
+      await prefs.setInt(_hintKey, seen + 1);
+    } on Object {
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _hint = true);
+    _hintTimer?.cancel();
+    _hintTimer = Timer(const Duration(seconds: 5), _hideHint);
+  }
+
+  void _hideHint() {
+    _hintTimer?.cancel();
+    if (mounted && _hint) setState(() => _hint = false);
+  }
+
+  void _closeCards() {
+    if (_cardsOpen) setState(() => _cardsOpen = false);
+  }
+
+  /// A tap on the map with nothing else open: close the cards if they're
+  /// showing, otherwise pin a story right there.
+  void _onEmptyTap(LatLng point) {
+    _hideHint();
+    if (_cardsOpen) {
+      _closeCards();
+      return;
+    }
+    _startPinningAt(point);
   }
 
   // Pinning a new story ─────────────────────────────────────────────────
@@ -110,17 +165,23 @@ class _MapScreenState extends State<MapScreen> {
 
   /// Drops a pin in the middle of what you're looking at, straight away.
   /// Tap anywhere to move it; the place name fills itself in.
-  void _startPinning() {
+  void _startPinning() => _startPinningAt(_map.camera.center);
+
+  /// Drops the new story's pin at [point]; with a [name] (a searched
+  /// place), it's named after it.
+  void _startPinningAt(LatLng point, {String? name}) {
     if (_pinning) return;
     HapticFeedback.lightImpact();
+    _hideHint();
     setState(() {
       _pinning = true;
-      _pin = insideSea(_map.camera.center);
-      _nameTyped = false;
-      _pinName.clear();
+      _cardsOpen = false;
+      _pin = insideSea(point);
+      _nameTyped = name != null;
+      _pinName.text = name ?? '';
     });
     HideDockNotification(true).dispatch(context);
-    _nameThePin();
+    if (name == null) _nameThePin();
   }
 
   void _movePin(LatLng point) {
@@ -217,6 +278,7 @@ class _MapScreenState extends State<MapScreen> {
     setState(() {
       _mode = mode;
       _index = mode == 0 ? s : p;
+      _cardsOpen = true;
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -227,7 +289,10 @@ class _MapScreenState extends State<MapScreen> {
 
   void _select(int i, {bool fromMap = false}) {
     if (i < 0 || i >= _count) return;
-    setState(() => _index = i);
+    setState(() {
+      _index = i;
+      if (fromMap) _cardsOpen = true;
+    });
     _show(i);
     if (fromMap && _cards.hasClients) {
       _cards.animateToPage(
@@ -262,6 +327,7 @@ class _MapScreenState extends State<MapScreen> {
     setState(() {
       _mode = mode;
       _index = 0;
+      _cardsOpen = true;
     });
     if (_cards.hasClients) _cards.jumpToPage(0);
     if (_count > 0) _show(0);
@@ -305,14 +371,24 @@ class _MapScreenState extends State<MapScreen> {
             ? plans[index]
             : null;
         final top = MediaQuery.paddingOf(context).top;
-        // The cards sit just above the floating dock, the filters just
-        // above the cards, and the map's info button just above those.
+        final keyboard = MediaQuery.viewInsetsOf(context).bottom > 0;
+        // The bar sits just above the floating dock; opened, the cards
+        // and the "whose" row slide out beneath it.
         final cardBottom = navClearance(context) - 12;
-        final infoBottom = cardBottom + _cardHeight + 8 + _filterHeight + 10;
+        final showBar =
+            widget.active && !_routing && !_pinning && !_searching && !keyboard;
+        final drawer = _cardsOpen ? 8 + _whoHeight + 8 + _cardHeight : 0.0;
+        final creditBottom = showBar
+            ? cardBottom + drawer + _barHeight + 10
+            : cardBottom + 8;
         return CallbackShortcuts(
           bindings: {
             const SingleActivator(LogicalKeyboardKey.escape): () {
-              if (_pinning) _stopPinning();
+              if (_pinning) {
+                _stopPinning();
+              } else {
+                _closeCards();
+              }
             },
           },
           child: Stack(
@@ -322,6 +398,13 @@ class _MapScreenState extends State<MapScreen> {
                 active: widget.active,
                 chrome: !_pinning,
                 onTap: _pinning ? _movePin : null,
+                onEmptyTap: _onEmptyTap,
+                onSearchActive: (active) {
+                  if (mounted && active != _searching) {
+                    setState(() => _searching = active);
+                  }
+                },
+                onPinHere: (point, name) => _startPinningAt(point, name: name),
                 onMapReady: _onMapReady,
                 onDirectionsChanged: (open) {
                   if (!mounted) return;
@@ -331,7 +414,7 @@ class _MapScreenState extends State<MapScreen> {
                 },
                 theme: Theme.of(context),
                 controlsTop: top + 12,
-                attributionBottom: infoBottom,
+                attributionBottom: creditBottom,
                 layers: [
                   if (selectedPlan != null && !_pinning)
                     PolylineLayer(
@@ -359,7 +442,7 @@ class _MapScreenState extends State<MapScreen> {
                             semantics: 'Story: ${stories[i].title}',
                           ),
                       ],
-                      selected: stories.isEmpty ? null : index,
+                      selected: stories.isEmpty || !_cardsOpen ? null : index,
                       onSelect: (i) => _select(i, fromMap: true),
                       onZoomInto: _zoomInto,
                     )
@@ -432,40 +515,55 @@ class _MapScreenState extends State<MapScreen> {
                   ),
                 ),
               ),
-              // Pin a story: the map's one main action, by the thumb.
-              if (widget.active && !_routing && !_pinning)
-                Positioned(
-                  right: 16,
-                  bottom: infoBottom - 4,
-                  child: _PinStoryButton(onTap: _startPinning),
+              // How to pin, briefly, the first few times.
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: creditBottom + 26,
+                child: IgnorePointer(
+                  child: Center(
+                    child: AnimatedSwitcher(
+                      duration: AppMotion.enter,
+                      switchInCurve: AppMotion.ease,
+                      child: _hint && showBar
+                          ? const _Hint(key: ValueKey('hint'))
+                          : const SizedBox.shrink(),
+                    ),
+                  ),
                 ),
+              ),
               if (_pinning) ...[
                 Positioned(
                   left: 16,
                   right: 16,
                   top: top + 12,
-                  child: _PinningTop(
-                    near: () => _pin ?? _map.camera.center,
-                    onFound: _pinFound,
-                    onCancel: _stopPinning,
+                  child: Reveal(
+                    child: _PinningTop(
+                      near: () => _pin ?? _map.camera.center,
+                      onFound: _pinFound,
+                      onCancel: _stopPinning,
+                    ),
                   ),
                 ),
                 Positioned(
                   left: 16,
                   right: 16,
                   bottom: MediaQuery.paddingOf(context).bottom + 16,
-                  child: _PinningCard(
-                    name: _pinName,
-                    naming: _naming,
-                    onTyped: () => _nameTyped = true,
-                    onCancel: _stopPinning,
-                    onContinue: _continueToWriting,
+                  child: Reveal(
+                    index: 1,
+                    child: _PinningCard(
+                      name: _pinName,
+                      naming: _naming,
+                      onTyped: () => _nameTyped = true,
+                      onCancel: _stopPinning,
+                      onContinue: _continueToWriting,
+                    ),
                   ),
                 ),
               ],
-              // Stories or plans, and whose, right above the cards they
-              // filter. Directions and pinning take this space instead.
-              if (widget.active && !_routing && !_pinning)
+              // Stories or plans: one small bar. Its cards (and whose to
+              // show) slide out only when asked for.
+              if (showBar)
                 Positioned(
                   left: 0,
                   right: 0,
@@ -473,86 +571,133 @@ class _MapScreenState extends State<MapScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      SizedBox(
-                        height: _filterHeight,
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            children: [
-                              Semantics(
-                                container: true,
-                                label: 'Show on the map',
-                                child: DecoratedBox(
-                                  decoration: ShapeDecoration(
-                                    shape: const StadiumBorder(),
-                                    shadows: AppShadow.e1,
-                                  ),
-                                  child: SizedBox(
-                                    width: 200,
-                                    child: SegmentedControl(
-                                      options: [
-                                        'Stories · ${stories.length}',
-                                        'Plans · ${plans.length}',
-                                      ],
-                                      selected: _mode,
-                                      onChanged: _setMode,
-                                    ),
-                                  ),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Semantics(
+                            container: true,
+                            label: 'Show on the map',
+                            child: DecoratedBox(
+                              decoration: ShapeDecoration(
+                                shape: const StadiumBorder(),
+                                shadows: AppShadow.e1,
+                              ),
+                              child: SizedBox(
+                                width: 220,
+                                child: SegmentedControl(
+                                  options: [
+                                    'Stories · ${stories.length}',
+                                    'Plans · ${plans.length}',
+                                  ],
+                                  selected: _mode,
+                                  onChanged: _setMode,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              _WhoMenu(selected: _who, onChanged: _setWho),
-                            ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          _CardsToggle(
+                            open: _cardsOpen,
+                            onTap: () =>
+                                setState(() => _cardsOpen = !_cardsOpen),
+                          ),
+                        ],
+                      ),
+                      AnimatedSwitcher(
+                        duration: AppMotion.enter,
+                        reverseDuration: AppMotion.exit,
+                        switchInCurve: AppMotion.ease,
+                        switchOutCurve: Curves.easeIn,
+                        transitionBuilder: (child, animation) => SizeTransition(
+                          sizeFactor: animation,
+                          alignment: Alignment.topCenter,
+                          child: FadeTransition(
+                            opacity: animation,
+                            child: child,
                           ),
                         ),
-                      ),
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        height: _cardHeight,
-                        child: _count == 0
-                            ? Align(
-                                alignment: Alignment.bottomCenter,
-                                child: _EmptyCard(
-                                  mode: _mode,
-                                  who: _who,
-                                  onShowEveryone: () => _setWho(0),
-                                  onPin: _startPinning,
-                                  onPlan: () => showNewPlan(context),
-                                ),
-                              )
-                            : PageView.builder(
-                                controller: _cards,
-                                itemCount: _count,
-                                onPageChanged: _select,
-                                itemBuilder: (context, i) => Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                  ),
-                                  child: _mode == 0
-                                      ? _MapCard(
-                                          photo: stories[i].cover,
-                                          title: stories[i].title,
-                                          line:
-                                              '${stories[i].place} · '
-                                              '${_store.person(stories[i].authorId).firstName}',
-                                          kind: stories[i].categories.isEmpty
-                                              ? 'Story'
-                                              : 'Story · ${stories[i].categories.first.label}',
-                                          onTap: () =>
-                                              openStory(context, stories[i].id),
-                                        )
-                                      : _MapCard(
-                                          photo: plans[i].cover,
-                                          title: plans[i].title,
-                                          line:
-                                              '${plans[i].days.length} days · '
-                                              '${plans[i].stops.length} stops · '
-                                              '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
-                                          kind: 'Plan',
-                                          onTap: () =>
-                                              openPlan(context, plans[i].id),
-                                        ),
+                        child: !_cardsOpen
+                            ? const SizedBox(width: double.infinity)
+                            : GestureDetector(
+                                key: const ValueKey('cards'),
+                                behavior: HitTestBehavior.translucent,
+                                // Swipe down to put them away.
+                                onVerticalDragEnd: (d) {
+                                  if ((d.primaryVelocity ?? 0) > 250) {
+                                    _closeCards();
+                                  }
+                                },
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      height: _whoHeight,
+                                      child: _WhoRow(
+                                        selected: _who,
+                                        onChanged: _setWho,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 8),
+                                    SizedBox(
+                                      height: _cardHeight,
+                                      child: _count == 0
+                                          ? Align(
+                                              alignment: Alignment.bottomCenter,
+                                              child: _EmptyCard(
+                                                mode: _mode,
+                                                who: _who,
+                                                onShowEveryone: () =>
+                                                    _setWho(0),
+                                                onPin: _startPinning,
+                                                onPlan: () =>
+                                                    showNewPlan(context),
+                                              ),
+                                            )
+                                          : PageView.builder(
+                                              controller: _cards,
+                                              itemCount: _count,
+                                              onPageChanged: _select,
+                                              itemBuilder: (context, i) => Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                    ),
+                                                child: _mode == 0
+                                                    ? _MapCard(
+                                                        photo: stories[i].cover,
+                                                        title: stories[i].title,
+                                                        line:
+                                                            '${stories[i].place} · '
+                                                            '${_store.person(stories[i].authorId).firstName}',
+                                                        kind:
+                                                            stories[i]
+                                                                .categories
+                                                                .isEmpty
+                                                            ? 'Story'
+                                                            : 'Story · ${stories[i].categories.first.label}',
+                                                        onTap: () => openStory(
+                                                          context,
+                                                          stories[i].id,
+                                                        ),
+                                                      )
+                                                    : _MapCard(
+                                                        photo: plans[i].cover,
+                                                        title: plans[i].title,
+                                                        line:
+                                                            '${plans[i].days.length} days · '
+                                                            '${plans[i].stops.length} stops · '
+                                                            '${plans[i].authorId == 'me' ? 'Yours' : _store.person(plans[i].authorId).firstName}',
+                                                        kind: 'Plan',
+                                                        onTap: () => openPlan(
+                                                          context,
+                                                          plans[i].id,
+                                                        ),
+                                                      ),
+                                              ),
+                                            ),
+                                    ),
+                                  ],
                                 ),
                               ),
                       ),
@@ -567,10 +712,10 @@ class _MapScreenState extends State<MapScreen> {
   }
 }
 
-/// Whose posts the map shows: everyone's, your friends', or yours. One
-/// chip that says which, and opens a short menu to change it.
-class _WhoMenu extends StatelessWidget {
-  const _WhoMenu({required this.selected, required this.onChanged});
+/// Whose posts the map shows: everyone's, your friends', or yours. Only
+/// seen with the cards open.
+class _WhoRow extends StatelessWidget {
+  const _WhoRow({required this.selected, required this.onChanged});
 
   final int selected;
   final ValueChanged<int> onChanged;
@@ -586,64 +731,157 @@ class _WhoMenu extends StatelessWidget {
   Widget build(BuildContext context) {
     return Semantics(
       container: true,
-      label: 'Whose posts to show: ${_labels[selected]}',
-      child: PopupMenuButton<int>(
-        tooltip: 'Whose posts to show',
-        initialValue: selected,
-        position: PopupMenuPosition.over,
-        onSelected: (i) {
-          if (i == selected) return;
-          HapticFeedback.selectionClick();
-          onChanged(i);
-        },
-        itemBuilder: (_) => [
+      label: 'Whose posts to show',
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
           for (var i = 0; i < _labels.length; i++)
-            PopupMenuItem(
-              value: i,
-              child: Row(
-                children: [
-                  Icon(_icons[i], size: 18, color: AppColors.ink),
-                  const SizedBox(width: 10),
-                  Expanded(child: Text(_labels[i])),
-                  if (i == selected)
-                    Icon(Icons.check_rounded, size: 18, color: AppColors.ink),
-                ],
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 3),
+              child: Semantics(
+                button: true,
+                selected: i == selected,
+                child: Press(
+                  child: Material(
+                    color: i == selected
+                        ? AppColors.foreground
+                        : AppColors.card,
+                    shape: StadiumBorder(
+                      side: BorderSide(
+                        color: i == selected
+                            ? AppColors.foreground
+                            : AppColors.line,
+                      ),
+                    ),
+                    child: InkWell(
+                      customBorder: const StadiumBorder(),
+                      onTap: i == selected
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              onChanged(i);
+                            },
+                      child: SizedBox(
+                        height: _MapScreenState._whoHeight,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _icons[i],
+                                size: 15,
+                                color: i == selected
+                                    ? AppColors.background
+                                    : AppColors.ink,
+                              ),
+                              const SizedBox(width: 5),
+                              Text(
+                                _labels[i],
+                                style: OdysseyType.sans(
+                                  13,
+                                  color: i == selected
+                                      ? AppColors.background
+                                      : AppColors.ink,
+                                  weight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
         ],
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            color: AppColors.foreground,
-            shape: const StadiumBorder(),
-            shadows: AppShadow.e1,
-          ),
-          child: SizedBox(
-            height: 40,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(_icons[selected], size: 16, color: AppColors.background),
-                  const SizedBox(width: 6),
-                  Text(
-                    _labels[selected],
-                    style: OdysseyType.sans(
-                      13,
-                      color: AppColors.background,
-                      weight: FontWeight.w600,
+      ),
+    );
+  }
+}
+
+/// Shows or puts away the stories and plans cards.
+class _CardsToggle extends StatelessWidget {
+  const _CardsToggle({required this.open, required this.onTap});
+
+  final bool open;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: open ? 'Hide the cards' : 'Show the cards',
+      child: Semantics(
+        button: true,
+        toggled: open,
+        label: open ? 'Hide the cards' : 'Show the cards',
+        excludeSemantics: true,
+        child: Press(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: AppShadow.e1,
+            ),
+            child: Material(
+              color: AppColors.card,
+              shape: CircleBorder(side: BorderSide(color: AppColors.line)),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  onTap();
+                },
+                child: SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: AnimatedRotation(
+                    turns: open ? 0.5 : 0,
+                    duration: AppMotion.enter,
+                    curve: AppMotion.ease,
+                    child: Icon(
+                      Icons.keyboard_arrow_up_rounded,
+                      color: AppColors.ink,
                     ),
                   ),
-                  const SizedBox(width: 2),
-                  Icon(
-                    Icons.expand_more_rounded,
-                    size: 18,
-                    color: AppColors.background,
-                  ),
-                ],
+                ),
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// "Tap the map to pin a story": how pinning works, said once or twice.
+class _Hint extends StatelessWidget {
+  const _Hint({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: ShapeDecoration(
+        color: AppColors.inkCard,
+        shape: const StadiumBorder(),
+        shadows: AppShadow.e1,
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.touch_app_outlined, size: 16, color: AppColors.accent),
+            const SizedBox(width: 8),
+            Text(
+              'Tap the map to pin a story',
+              style: OdysseyType.sans(
+                13,
+                color: AppColors.onInkCard,
+                weight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -766,64 +1004,6 @@ class _EmptyCard extends StatelessWidget {
               ),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// The lime "Pin a story" button: the map's one main action. A label as
-/// well as the icon, so what it does is plain.
-class _PinStoryButton extends StatelessWidget {
-  const _PinStoryButton({required this.onTap});
-
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: 'Pin a place and write a story',
-      excludeSemantics: true,
-      child: Press(
-        child: DecoratedBox(
-          decoration: ShapeDecoration(
-            shape: const StadiumBorder(),
-            shadows: AppShadow.e1,
-          ),
-          child: Material(
-            color: AppColors.accent,
-            shape: const StadiumBorder(),
-            child: InkWell(
-              customBorder: const StadiumBorder(),
-              onTap: onTap,
-              child: SizedBox(
-                height: 48,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 18, 0),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.add_location_alt_rounded,
-                        color: AppColors.onAccent,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Pin a story',
-                        style: OdysseyType.sans(
-                          15,
-                          color: AppColors.onAccent,
-                          weight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
         ),
       ),
     );
@@ -1171,109 +1351,126 @@ class _PhotoPin extends StatelessWidget {
       excludeSemantics: true,
       child: GestureDetector(
         onTap: onTap,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Column(
-              children: [
-                AnimatedScale(
-                  scale: selected ? 1.15 : 1,
-                  alignment: Alignment.bottomCenter,
-                  duration: const Duration(milliseconds: 200),
-                  curve: Curves.easeOutBack,
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 180),
-                        width: size,
-                        height: size,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white,
-                          border: Border.all(
-                            color: selected
-                                ? AppColors.accent
-                                : (mine ? AppColors.ink : Colors.white),
-                            width: border,
+        // While the pin grows or shrinks, it may draw past its marker for a
+        // moment; that's fine, nothing is cut or pushed.
+        child: OverflowBox(
+          alignment: Alignment.topLeft,
+          maxHeight: double.infinity,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  AnimatedScale(
+                    scale: selected ? 1.15 : 1,
+                    alignment: Alignment.bottomCenter,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutBack,
+                    child: Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          width: size,
+                          height: size,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: Colors.white,
+                            border: Border.all(
+                              color: selected
+                                  ? AppColors.accent
+                                  : (mine ? AppColors.ink : Colors.white),
+                              width: border,
+                            ),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x33000000),
+                                blurRadius: 8,
+                                offset: Offset(0, 3),
+                              ),
+                            ],
                           ),
-                          boxShadow: const [
-                            BoxShadow(
-                              color: Color(0x33000000),
-                              blurRadius: 8,
-                              offset: Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: ClipOval(child: PhotoImage(photo, width: size)),
-                      ),
-                      if (count > 1)
-                        Positioned(
-                          right: -8,
-                          top: -5,
-                          child: Container(
-                            constraints: const BoxConstraints(minWidth: 20),
-                            height: 20,
-                            padding: const EdgeInsets.symmetric(horizontal: 5),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: AppColors.inkCard,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(
-                                color: Colors.white,
-                                width: 1.5,
-                              ),
-                            ),
-                            child: Text(
-                              '$count',
-                              style: OdysseyType.sans(
-                                11,
-                                color: AppColors.onInkCard,
-                                weight: FontWeight.w700,
-                              ),
-                            ),
+                          child: ClipOval(
+                            child: PhotoImage(photo, width: size),
                           ),
                         ),
-                    ],
+                        if (count > 1)
+                          Positioned(
+                            right: -8,
+                            top: -5,
+                            child: Container(
+                              constraints: const BoxConstraints(minWidth: 20),
+                              height: 20,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: AppColors.inkCard,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: Colors.white,
+                                  width: 1.5,
+                                ),
+                              ),
+                              child: Text(
+                                '$count',
+                                style: OdysseyType.sans(
+                                  11,
+                                  color: AppColors.onInkCard,
+                                  weight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                ),
-                const SizedBox(height: 3),
-                Container(
-                  width: 9,
-                  height: 9,
-                  decoration: BoxDecoration(
-                    color: AppColors.inkCard,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 1.5),
+                  const SizedBox(height: 3),
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: AppColors.inkCard,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 1.5),
+                    ),
                   ),
-                ),
-              ],
-            ),
-            if (label != null)
-              Flexible(
-                child: Padding(
-                  padding: EdgeInsets.only(left: 4, top: size),
-                  child: Text(
-                    label!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style:
-                        OdysseyType.sans(
-                          12,
-                          color: AppColors.ink,
-                          weight: FontWeight.w700,
-                        ).copyWith(
-                          // A halo in the page colour keeps the name
-                          // readable over any tile, light or dark.
-                          shadows: [
-                            Shadow(color: AppColors.background, blurRadius: 4),
-                            Shadow(color: AppColors.background, blurRadius: 8),
-                          ],
-                        ),
-                  ),
-                ),
+                ],
               ),
-          ],
+              if (label != null)
+                Flexible(
+                  child: Padding(
+                    padding: EdgeInsets.only(left: 4, top: size),
+                    child: Text(
+                      label!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          OdysseyType.sans(
+                            12,
+                            color: AppColors.ink,
+                            weight: FontWeight.w700,
+                          ).copyWith(
+                            // A halo in the page colour keeps the name
+                            // readable over any tile, light or dark.
+                            shadows: [
+                              Shadow(
+                                color: AppColors.background,
+                                blurRadius: 4,
+                              ),
+                              Shadow(
+                                color: AppColors.background,
+                                blurRadius: 8,
+                              ),
+                            ],
+                          ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
     );

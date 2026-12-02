@@ -25,6 +25,10 @@ class MapToolsPanel extends StatelessWidget {
     required this.onOpenGallery,
     required this.onClose,
     this.onMeasure,
+    this.satellite = false,
+    this.onSetSatellite,
+    this.onSavedPlaces,
+    this.onAbout,
     this.social,
   });
 
@@ -37,12 +41,26 @@ class MapToolsPanel extends StatelessWidget {
 
   /// Starts measuring a distance or an area on the map.
   final VoidCallback? onMeasure;
+
+  /// The map's style: the drawn map, or satellite photos.
+  final bool satellite;
+  final ValueChanged<bool>? onSetSatellite;
+
+  /// Opens your saved places.
+  final VoidCallback? onSavedPlaces;
+
+  /// About the map and its data credits.
+  final VoidCallback? onAbout;
   final SocialMapState? social;
 
   @override
   Widget build(BuildContext context) {
     final state = social ?? SocialMapState.shared;
-    state.syncVisitedFromData(state.localPhotos, data.pins);
+    // Counting visited countries can change state: do it after this frame,
+    // never while building.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => state.syncVisitedFromData(state.localPhotos, data.pins),
+    );
 
     return ListenableBuilder(
       listenable: Listenable.merge([state, journey, data]),
@@ -130,6 +148,31 @@ class MapToolsPanel extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (onSetSatellite != null) ...[
+                        SegmentedButton<bool>(
+                          showSelectedIcon: false,
+                          style: SegmentedButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            selectedBackgroundColor: cs.onSurface,
+                            selectedForegroundColor: cs.surface,
+                          ),
+                          segments: const [
+                            ButtonSegment(
+                              value: false,
+                              icon: Icon(Icons.map_outlined, size: 18),
+                              label: Text('Map'),
+                            ),
+                            ButtonSegment(
+                              value: true,
+                              icon: Icon(Icons.satellite_alt_rounded, size: 18),
+                              label: Text('Satellite'),
+                            ),
+                          ],
+                          selected: {satellite},
+                          onSelectionChanged: (v) => onSetSatellite!(v.first),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       // The two things people come here to start.
                       Row(
                         children: [
@@ -169,6 +212,15 @@ class MapToolsPanel extends StatelessWidget {
                         ],
                       ),
                       const SizedBox(height: 4),
+                      if (onSavedPlaces != null)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.bookmarks_outlined),
+                          title: Text('Saved places · ${data.pins.length}'),
+                          trailing: const Icon(Icons.chevron_right_rounded),
+                          onTap: onSavedPlaces,
+                        ),
                       SwitchListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
@@ -445,6 +497,14 @@ class MapToolsPanel extends StatelessWidget {
                               ),
                         ],
                       ),
+                      if (onAbout != null)
+                        ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.info_outline_rounded),
+                          title: const Text('About this map'),
+                          onTap: onAbout,
+                        ),
                     ],
                   ),
                 ),

@@ -121,6 +121,7 @@ void main() {
         ),
       ),
     );
+    await showMapActions(tester);
     await untilVisible(tester, find.text('Tools'));
     // Pan and draw no longer crowd the map's edge.
     expect(find.byTooltip('Pan map without dropping pins'), findsNothing);

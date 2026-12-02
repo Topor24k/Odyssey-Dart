@@ -56,6 +56,7 @@ void main() {
           ),
         ),
       );
+      await showMapActions(tester);
       await untilVisible(tester, find.text('Directions'));
       await tester.tap(find.text('Directions'));
       await advanceMap(tester);

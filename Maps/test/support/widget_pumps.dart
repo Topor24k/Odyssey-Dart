@@ -19,3 +19,11 @@ Future<void> advanceMap(WidgetTester tester) async {
   await tester.pump(const Duration(milliseconds: 500));
   await tester.pump();
 }
+
+/// Opens the actions under the map's search (Directions, Gallery, Tools),
+/// which stay hidden until asked for.
+Future<void> showMapActions(WidgetTester tester) async {
+  await untilVisible(tester, find.byTooltip('Show map actions'));
+  await tester.tap(find.byTooltip('Show map actions'));
+  await advanceMap(tester);
+}

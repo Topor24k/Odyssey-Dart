@@ -96,6 +96,9 @@ void main() {
     await untilVisible(tester, find.byType(FlutterMap));
     expect(find.text('Explore places'), findsNothing);
     expect(find.byTooltip('Test museum'), findsNothing);
+    // The actions wait under the search until asked for.
+    expect(find.text('Directions'), findsNothing);
+    await showMapActions(tester);
     expect(find.text('Directions'), findsOneWidget);
     expect(bundle.reads.any((p) => p.contains('tourist_spots')), isFalse);
     await tester.pumpWidget(const SizedBox());

@@ -22,9 +22,13 @@ import 'offline_search.dart';
 import 'route_overlays.dart';
 export 'offline_pack_state.dart';
 
-/// The map and what floats on it. The map comes first: search across the
-/// top, one row of actions under it, one small control capsule on the
-/// right, and panels that open only when asked for.
+/// Motion shared with the host app: quick, and easing out softly.
+const _enter = Duration(milliseconds: 260);
+const _ease = Cubic(0.16, 1, 0.3, 1);
+
+/// The map and what floats on it. The map comes first: at rest only the
+/// search shows. Its one button reveals the actions (Directions, Gallery,
+/// Tools), and panels open only when one is chosen.
 class OfflineMapSurface extends StatelessWidget {
   const OfflineMapSurface({
     super.key,
@@ -32,46 +36,56 @@ class OfflineMapSurface extends StatelessWidget {
     required this.planner,
     required this.drawing,
     required this.toolsOpen,
+    required this.actionsOpen,
     required this.satellite,
     required this.onSetSatellite,
     required this.onToggleTools,
+    required this.onToggleActions,
     required this.onToggleDrawing,
     required this.options,
     required this.data,
     required this.actions,
     required this.layers,
-    required this.showZoomControls,
     required this.controlsTop,
     required this.attributionBottom,
     this.chrome = true,
     this.pick,
     this.candidate,
     this.galleryRepository,
+    this.onSearchActive,
+    this.onPinHere,
   });
   final MapController controller;
   final RoutePlanner planner;
   final MapDrawingController drawing;
   final bool toolsOpen;
+  final bool actionsOpen;
   final bool satellite;
   final ValueChanged<bool> onSetSatellite;
   final VoidCallback onToggleTools;
+  final VoidCallback onToggleActions;
   final VoidCallback onToggleDrawing;
   final MapOptions options;
   final OfflineMapData data;
   final MapPinActions actions;
   final List<Widget> layers;
-  final bool showZoomControls;
   final double controlsTop;
   final double attributionBottom;
 
-  /// Whether search, actions and controls show. The host hides them while
-  /// it uses the map for something else, like placing a story's pin.
+  /// Whether search and actions show. The host hides them while it uses
+  /// the map for something else, like placing a story's pin.
   final bool chrome;
 
   /// The place picked in search or saved places, shown in a card.
   final MapPick? pick;
   final MapPin? candidate;
   final GalleryPhotoRepository? galleryRepository;
+
+  /// Told when search results start or stop showing.
+  final ValueChanged<bool>? onSearchActive;
+
+  /// When set, the place card offers to pin a story there.
+  final ValueChanged<MapPick>? onPinHere;
 
   void _openGallery(BuildContext context) {
     Navigator.of(context).push(
@@ -101,7 +115,8 @@ class OfflineMapSurface extends StatelessWidget {
                   (source.loading
                       ? 'Opening the offline map…'
                       : 'Online map, with an offline copy of 11 Southeast '
-                            'Asian countries for when you lose signal.'),
+                            'Asian countries for when you lose signal. '
+                            'Pinch or scroll to zoom.'),
             ),
             const SizedBox(height: 12),
             Text(
@@ -133,8 +148,8 @@ class OfflineMapSurface extends StatelessWidget {
     final media = MediaQuery.sizeOf(context);
     final actionsTop = controlsTop + 60;
     final panelTop = controlsTop + 114;
-    final maxToolsHeight = (media.height - panelTop - attributionBottom - 56)
-        .clamp(140.0, 420.0);
+    final maxToolsHeight =
+        (media.height - panelTop - attributionBottom - 56).clamp(140.0, 460.0);
 
     return ListenableBuilder(
       listenable: Listenable.merge([
@@ -148,6 +163,8 @@ class OfflineMapSurface extends StatelessWidget {
         final journey = JourneyTrailController.shared;
         final showPick =
             pick != null && !planner.opened && !toolsOpen && !drawing.drawing;
+        // A trail being recorded always shows its stop, even at rest.
+        final showActions = actionsOpen || journey.recording;
         return Stack(
           children: [
             FlutterMap(
@@ -173,54 +190,68 @@ class OfflineMapSurface extends StatelessWidget {
               ],
             ),
             if (chrome) ...[
-              // One row of actions; a trail being recorded shows its stop.
+              // The actions, revealed from under the search.
               Positioned(
                 top: actionsTop,
                 left: 16,
-                right: 70,
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      _ActionChip(
-                        icon: Icons.directions_rounded,
-                        label: 'Directions',
-                        active: planner.opened,
-                        onTap: planner.opened ? planner.close : planner.open,
-                      ),
-                      const SizedBox(width: 8),
-                      _ActionChip(
-                        icon: Icons.photo_library_outlined,
-                        label: 'Gallery',
-                        active: false,
-                        onTap: () => _openGallery(context),
-                      ),
-                      const SizedBox(width: 8),
-                      _ActionChip(
-                        icon: toolsOpen
-                            ? Icons.close_rounded
-                            : Icons.tune_rounded,
-                        label: 'Tools',
-                        active: toolsOpen,
-                        onTap: onToggleTools,
-                      ),
-                      if (journey.recording) ...[
-                        const SizedBox(width: 8),
-                        JourneyControls(journey: journey),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-              // One small capsule: layers, then zoom.
-              Positioned(
-                top: actionsTop,
                 right: 16,
-                child: _ControlCapsule(
-                  controller: controller,
-                  satellite: satellite,
-                  onSetSatellite: onSetSatellite,
-                  showZoom: showZoomControls,
+                child: AnimatedSwitcher(
+                  duration: _enter,
+                  switchInCurve: _ease,
+                  switchOutCurve: Curves.easeIn,
+                  // Lined up with the search's left edge, like the panels.
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.topLeft,
+                    children: [...previous, ?current],
+                  ),
+                  transitionBuilder: (child, animation) => FadeTransition(
+                    opacity: animation,
+                    child: SlideTransition(
+                      position: Tween(
+                        begin: const Offset(0, -0.35),
+                        end: Offset.zero,
+                      ).animate(animation),
+                      child: child,
+                    ),
+                  ),
+                  child: !showActions
+                      ? const SizedBox.shrink()
+                      : SingleChildScrollView(
+                          key: const ValueKey('actions'),
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              if (actionsOpen) ...[
+                                _ActionChip(
+                                  icon: Icons.directions_rounded,
+                                  label: 'Directions',
+                                  active: planner.opened,
+                                  onTap: planner.opened
+                                      ? planner.close
+                                      : planner.open,
+                                ),
+                                const SizedBox(width: 8),
+                                _ActionChip(
+                                  icon: Icons.photo_library_outlined,
+                                  label: 'Gallery',
+                                  active: false,
+                                  onTap: () => _openGallery(context),
+                                ),
+                                const SizedBox(width: 8),
+                                _ActionChip(
+                                  icon: Icons.tune_rounded,
+                                  label: 'Tools',
+                                  active: toolsOpen,
+                                  onTap: onToggleTools,
+                                ),
+                              ],
+                              if (journey.recording) ...[
+                                if (actionsOpen) const SizedBox(width: 8),
+                                JourneyControls(journey: journey),
+                              ],
+                            ],
+                          ),
+                        ),
                 ),
               ),
               ...routeOverlays(context, planner, data, controlsTop),
@@ -228,12 +259,12 @@ class OfflineMapSurface extends StatelessWidget {
                 Positioned(
                   top: panelTop,
                   left: 16,
-                  right: 76,
+                  right: 16,
                   child: Align(
                     alignment: Alignment.topLeft,
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
-                        maxWidth: 340,
+                        maxWidth: 360,
                         maxHeight: maxToolsHeight,
                       ),
                       child: MapToolsPanel(
@@ -241,6 +272,13 @@ class OfflineMapSurface extends StatelessWidget {
                         planner: planner,
                         data: data,
                         journey: journey,
+                        satellite: satellite,
+                        onSetSatellite: onSetSatellite,
+                        onSavedPlaces: () {
+                          onToggleTools();
+                          actions.saved(context);
+                        },
+                        onAbout: () => _showMapInfo(context),
                         onOpenGallery: () => _openGallery(context),
                         onMeasure: () {
                           onToggleTools();
@@ -255,7 +293,7 @@ class OfflineMapSurface extends StatelessWidget {
                 Positioned(
                   top: panelTop,
                   left: 16,
-                  right: 76,
+                  right: 16,
                   child: Align(
                     alignment: Alignment.topLeft,
                     child: MapDrawingToolbar(drawing: drawing),
@@ -263,15 +301,24 @@ class OfflineMapSurface extends StatelessWidget {
                 ),
               if (showPick)
                 Positioned(
-                  top: panelTop,
+                  top: actionsOpen ? panelTop : actionsTop,
                   left: 16,
-                  right: 76,
+                  right: 16,
                   child: Align(
                     alignment: Alignment.topLeft,
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 420),
                       child: _PlaceCard(
+                        key: ValueKey(pick),
                         pick: pick!,
+                        onPinHere: onPinHere == null
+                            ? null
+                            : () {
+                                final here = pick!;
+                                actions.onPicked(null);
+                                actions.onCandidate(null);
+                                onPinHere!(here);
+                              },
                         onDirections: () {
                           planner.setEndpoint(
                             false,
@@ -297,9 +344,9 @@ class OfflineMapSurface extends StatelessWidget {
                 ),
               if (data.source!.error != null && !planner.opened)
                 Positioned(
-                  left: 64,
+                  left: 16,
                   right: 16,
-                  bottom: attributionBottom,
+                  bottom: attributionBottom + 28,
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: OfflineFeedback(
@@ -308,40 +355,31 @@ class OfflineMapSurface extends StatelessWidget {
                     ),
                   ),
                 ),
-              // Search across the top: drawn last, so its results cover the rest.
+              // The map's credit, as its data's licences ask: small, quiet.
+              if (!planner.opened)
+                Positioned(
+                  left: 12,
+                  bottom: attributionBottom,
+                  child: _Credit(onTap: () => _showMapInfo(context)),
+                ),
+              // Search across the top: drawn last, so its results cover the
+              // rest.
               Positioned(
                 top: controlsTop,
                 left: 16,
                 right: 16,
                 child: Align(
-                  alignment: Alignment.centerLeft,
+                  alignment: Alignment.topCenter,
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 560),
                     child: OfflineSearch(
                       key: ObjectKey(data.places),
                       index: data.places!,
-                      pinCount: data.pins.length,
+                      actionsOpen: actionsOpen,
+                      onToggleActions: onToggleActions,
+                      onActiveChanged: onSearchActive,
                       onSelected: (place) =>
                           actions.selectPlace(context, place),
-                      onSavedPins: () => actions.saved(context),
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
-                left: 16,
-                bottom: planner.opened ? 90 : attributionBottom,
-                child: Tooltip(
-                  message: 'About this map',
-                  child: SizedBox(
-                    width: 40,
-                    height: 40,
-                    child: MapSurface(
-                      radius: 20,
-                      child: InkWell(
-                        onTap: () => _showMapInfo(context),
-                        child: const Icon(Icons.info_outline_rounded, size: 19),
-                      ),
                     ),
                   ),
                 ),
@@ -380,18 +418,18 @@ class _ActionChip extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 40),
+            constraints: const BoxConstraints(minHeight: 44),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(icon, size: 17, color: color),
-                  const SizedBox(width: 6),
+                  Icon(icon, size: 18, color: color),
+                  const SizedBox(width: 8),
                   Text(
                     label,
                     style: TextStyle(
-                      fontSize: 13.5,
+                      fontSize: 14,
                       fontWeight: FontWeight.w600,
                       color: color,
                     ),
@@ -406,96 +444,36 @@ class _ActionChip extends StatelessWidget {
   }
 }
 
-/// Layers (map or satellite, friends, privacy), then zoom in and out.
-class _ControlCapsule extends StatelessWidget {
-  const _ControlCapsule({
-    required this.controller,
-    required this.satellite,
-    required this.onSetSatellite,
-    required this.showZoom,
-  });
-  final MapController controller;
-  final bool satellite;
-  final ValueChanged<bool> onSetSatellite;
-  final bool showZoom;
+/// The map's data credit. Tap for more about the map.
+class _Credit extends StatelessWidget {
+  const _Credit({required this.onTap});
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final social = SocialMapState.shared;
-    Widget button(IconData icon, String tip, VoidCallback onTap) => Tooltip(
-      message: tip,
-      child: InkWell(
+    return Semantics(
+      button: true,
+      label: 'About this map',
+      excludeSemantics: true,
+      child: GestureDetector(
         onTap: onTap,
-        child: SizedBox(
-          width: 44,
-          height: 44,
-          child: Icon(icon, size: 21, color: cs.onSurface),
-        ),
-      ),
-    );
-    void zoom(double by) {
-      final c = controller.camera;
-      controller.move(c.center, (c.zoom + by).clamp(3, 16));
-    }
-
-    return MapSurface(
-      radius: 22,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          PopupMenuButton<String>(
-            tooltip: 'Map style and layers',
-            onSelected: (value) {
-              if (value == 'editorial') onSetSatellite(false);
-              if (value == 'satellite') onSetSatellite(true);
-              if (value == 'friends') {
-                social.setFriendsOnly(!social.friendsOnly);
-              }
-              if (value == 'privacy') {
-                social.setPrivacyBlur(!social.privacyBlurEnabled);
-              }
-            },
-            itemBuilder: (_) => [
-              CheckedPopupMenuItem(
-                value: 'editorial',
-                checked: !satellite,
-                child: const Text('Map'),
-              ),
-              CheckedPopupMenuItem(
-                value: 'satellite',
-                checked: satellite,
-                child: const Text('Satellite'),
-              ),
-              const PopupMenuDivider(),
-              CheckedPopupMenuItem(
-                value: 'friends',
-                checked: social.friendsOnly,
-                child: const Text("Only friends' photos"),
-              ),
-              CheckedPopupMenuItem(
-                value: 'privacy',
-                checked: social.privacyBlurEnabled,
-                child: const Text('Privacy blur (~1 km)'),
-              ),
-            ],
-            child: SizedBox(
-              width: 44,
-              height: 44,
-              child: Icon(
-                satellite ? Icons.satellite_alt_rounded : Icons.layers_outlined,
-                size: 21,
-                color: cs.onSurface,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: mapSurfaceColor(context).withValues(alpha: 0.78),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: Text(
+              '© MapTiler © OpenStreetMap',
+              style: TextStyle(
+                fontSize: 10,
+                color: cs.onSurface.withValues(alpha: 0.7),
               ),
             ),
           ),
-          if (showZoom) ...[
-            Divider(height: 1, color: cs.outlineVariant),
-            button(Icons.add_rounded, 'Zoom in', () => zoom(1)),
-            Divider(height: 1, color: cs.outlineVariant),
-            button(Icons.remove_rounded, 'Zoom out', () => zoom(-1)),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -504,12 +482,15 @@ class _ControlCapsule extends StatelessWidget {
 /// A searched or saved place: where it is, and what you can do there.
 class _PlaceCard extends StatelessWidget {
   const _PlaceCard({
+    super.key,
     required this.pick,
     required this.onDirections,
     required this.onSave,
     required this.onClose,
+    this.onPinHere,
   });
   final MapPick pick;
+  final VoidCallback? onPinHere;
   final VoidCallback onDirections;
   final VoidCallback onSave;
   final VoidCallback onClose;
@@ -518,79 +499,118 @@ class _PlaceCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final saved = pick.pin != null;
-    return MapSurface(
-      radius: 20,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 6, 12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        pick.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        pick.detail,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurface.withValues(
-                            alpha: 0.65,
+    final stadium = const StadiumBorder();
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: _enter,
+      curve: _ease,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, (1 - t) * -12),
+          child: child,
+        ),
+      ),
+      child: MapSurface(
+        radius: 24,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          pick.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
                           ),
                         ),
+                        const SizedBox(height: 2),
+                        Text(
+                          pick.detail,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurface.withValues(
+                              alpha: 0.65,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 36,
+                      height: 36,
+                    ),
+                    onPressed: onClose,
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              if (onPinHere != null) ...[
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      minimumSize: const Size.fromHeight(46),
+                      shape: stadium,
+                    ),
+                    onPressed: onPinHere,
+                    icon: const Icon(Icons.add_location_alt_rounded, size: 18),
+                    label: const Text('Pin a story here'),
+                  ),
+                ),
+                const SizedBox(height: 8),
+              ],
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(42),
+                        shape: stadium,
                       ),
-                    ],
+                      onPressed: onDirections,
+                      icon: const Icon(Icons.directions_rounded, size: 18),
+                      label: const Text('Directions'),
+                    ),
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Close',
-                  visualDensity: VisualDensity.compact,
-                  onPressed: onClose,
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    shape: const StadiumBorder(),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(42),
+                        shape: stadium,
+                      ),
+                      onPressed: onSave,
+                      icon: Icon(
+                        saved
+                            ? Icons.edit_outlined
+                            : Icons.bookmark_add_outlined,
+                        size: 18,
+                      ),
+                      label: Text(saved ? 'Rename' : 'Save'),
+                    ),
                   ),
-                  onPressed: onDirections,
-                  icon: const Icon(Icons.directions_rounded, size: 18),
-                  label: const Text('Directions'),
-                ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    visualDensity: VisualDensity.compact,
-                    shape: const StadiumBorder(),
-                  ),
-                  onPressed: onSave,
-                  icon: Icon(
-                    saved ? Icons.edit_outlined : Icons.bookmark_add_outlined,
-                    size: 18,
-                  ),
-                  label: Text(saved ? 'Rename' : 'Save'),
-                ),
-              ],
-            ),
-          ],
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );

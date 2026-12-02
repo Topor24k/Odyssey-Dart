@@ -77,7 +77,10 @@ void main() {
     await advanceMap(tester);
     expect(pins.pins.single.name, 'Manila camp');
     expect(pins.pins.single.point.latitude, closeTo(14.5995, 0.00001));
-    await tester.tap(find.byTooltip('Saved pins (1)'));
+    await showMapActions(tester);
+    await tester.tap(find.text('Tools'));
+    await advanceMap(tester);
+    await tester.tap(find.text('Saved places · 1'));
     await advanceMap(tester);
     expect(find.text('Manila camp'), findsOneWidget);
     await tester.tap(find.byTooltip('Remove Manila camp'));
@@ -86,16 +89,18 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('press and hold saves a place; a plain tap opens nothing', (
+  testWidgets('a tap opens no form: it closes what is open, then goes to the host', (
     tester,
   ) async {
     final pins = MemoryPins();
+    LatLng? tapped;
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: OdysseyMapScreen(
             assetBundle: TinyAssets(),
             pinRepository: pins,
+            onEmptyTap: (point) => tapped = point,
           ),
         ),
       ),
@@ -103,22 +108,19 @@ void main() {
     await untilVisible(tester, find.byType(FlutterMap));
     final spot =
         tester.getCenter(find.byType(FlutterMap)) + const Offset(40, 70);
+    // With the actions open, a tap only closes them.
+    await showMapActions(tester);
     await tester.tapAt(spot);
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('Save this place'), findsNothing);
-    await tester.longPressAt(spot);
-    await tester.pump(const Duration(milliseconds: 400));
-    await untilVisible(tester, find.text('Save this place'));
-    await tester.enterText(find.byType(TextFormField), 'River camp');
-    await tester.tap(
-      find.descendant(
-        of: find.byType(BottomSheet),
-        matching: find.text('Save'),
-      ),
-    );
     await advanceMap(tester);
-    expect(pins.pins.single.name, 'River camp');
-    expect(pins.pins.single.placeId, isNull);
+    expect(tapped, isNull);
+    expect(find.text('Directions'), findsNothing);
+    // On a clear map, the tap is the host's (Odyssey pins a story there).
+    await tester.tapAt(spot);
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(tapped, isNotNull);
+    expect(find.text('Save this place'), findsNothing);
+    expect(pins.pins, isEmpty);
     await tester.pumpWidget(const SizedBox());
   });
 

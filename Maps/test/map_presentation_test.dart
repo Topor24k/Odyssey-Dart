@@ -91,6 +91,7 @@ void main() {
       map.move(const LatLng(14.59, 120.975), 13);
       expect(find.text('Explore places'), findsNothing);
       await screenshot('hybrid_map_preview');
+      await showMapActions(tester);
       await tester.tap(find.text('Directions'));
       await advanceMap(tester);
       await tester.ensureVisible(find.text('Offline routing & coverage'));
