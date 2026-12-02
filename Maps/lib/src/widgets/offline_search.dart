@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:latlong2/latlong.dart';
 import '../models/offline_place.dart';
 import '../services/offline_place_index.dart';
 import 'search_results.dart';
@@ -18,8 +19,12 @@ class OfflineSearch extends StatefulWidget {
     required this.actionsOpen,
     required this.onToggleActions,
     this.onActiveChanged,
+    this.near,
   });
   final OfflinePlaceIndex index;
+
+  /// Where the map is looking, so nearer matches come first.
+  final LatLng Function()? near;
   final ValueChanged<OfflinePlace> onSelected;
 
   /// Whether the map's actions (Directions, Gallery, Tools) are showing.
@@ -80,6 +85,7 @@ class _OfflineSearchState extends State<OfflineSearch> {
           query,
           country: _country,
           category: _category,
+          near: widget.near?.call(),
         );
         if (!mounted || request != _request) return;
         setState(() {

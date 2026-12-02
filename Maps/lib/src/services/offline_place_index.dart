@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:latlong2/latlong.dart';
 import '../models/offline_place.dart';
 import 'offline_assets.dart';
 import 'search_normalization.dart';
@@ -16,10 +17,13 @@ class OfflinePlaceIndex {
   int _ticket = 0;
   int _cacheEpoch = 0;
 
+  /// Places matching [text], best first; [near] (where the map is looking)
+  /// breaks ties toward closer places.
   Future<List<OfflinePlace>> search(
     String text, {
     String? country,
     String? category,
+    LatLng? near,
   }) {
     final ticket = ++_ticket;
     final query = normalizePlaceName(text);
@@ -48,6 +52,7 @@ class OfflinePlaceIndex {
         local,
         country: country,
         category: category,
+        near: near,
       );
       return ticket == _ticket ? merged : <OfflinePlace>[];
     });

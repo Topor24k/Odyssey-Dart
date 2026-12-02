@@ -103,7 +103,7 @@ class MapPinActions {
     onPicked(
       MapPick(
         name: place.name,
-        detail: '${place.category} · ${place.countryName}',
+        detail: place.subtitle,
         point: place.point,
         place: place,
       ),

@@ -9,6 +9,7 @@ class OfflinePlace {
     required this.kind,
     this.population = 0,
     this.aliases = const [],
+    this.detail,
   });
 
   factory OfflinePlace.fromRow(List<Object?> row) => OfflinePlace(
@@ -23,6 +24,10 @@ class OfflinePlace {
 
   final String id;
   final String name;
+
+  /// Where it is, for people: "Davao City, Davao Region". Online results
+  /// have it; offline ones fall back to the country.
+  final String? detail;
   final LatLng point;
   final String country;
   final String kind;
@@ -31,6 +36,9 @@ class OfflinePlace {
 
   String get countryName => countryNames[country] ?? country;
   String get category => categoryForKind(kind);
+
+  /// The line under its name: what it is, and where.
+  String get subtitle => '$category · ${detail ?? countryName}';
 }
 
 String categoryForKind(String kind) => kind.startsWith('PPL')
@@ -49,6 +57,10 @@ String categoryForKind(String kind) => kind.startsWith('PPL')
         'MT' || 'MTS' || 'PK' || 'PKS' || 'VLC' => 'Mountain',
         'LK' || 'STM' || 'WTRF' => 'Water',
         'PRK' || 'NPK' => 'Park',
+        'ADM2' => 'Province',
+        'POI' => 'Landmark',
+        'ROAD' => 'Street',
+        'LAND' => 'Nature',
         _ => 'Place',
       };
 const countryNames = {

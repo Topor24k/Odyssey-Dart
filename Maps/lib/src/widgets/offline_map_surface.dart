@@ -102,6 +102,21 @@ class OfflineMapSurface extends StatelessWidget {
 
   void _showMapInfo(BuildContext context) {
     final source = data.source!;
+    final offline = HybridBasemap.showingOffline.value;
+    Widget row(String who, String what) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: '$who  ',
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+            TextSpan(text: what),
+          ],
+        ),
+      ),
+    );
     showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -112,15 +127,27 @@ class OfflineMapSurface extends StatelessWidget {
           children: [
             Text(
               source.error ??
-                  (source.loading
-                      ? 'Opening the offline map…'
-                      : 'Online map, with an offline copy of 11 Southeast '
-                            'Asian countries for when you lose signal. '
-                            'Pinch or scroll to zoom.'),
+                  (offline
+                      ? 'Showing the offline map: no connection to the online '
+                            'map right now.'
+                      : 'Showing the online map. If you lose signal, the '
+                            'offline map takes over.'),
+            ),
+            row('MapTiler', 'the online map and satellite, and search.'),
+            row(
+              'Protomaps',
+              'the offline map of 11 Southeast Asian countries, kept on '
+                  'this phone.',
+            ),
+            row('GeoNames', 'the offline list of place names for search.'),
+            row(
+              'OpenStreetMap',
+              'the map data under all of them, and search through Photon.',
             ),
             const SizedBox(height: 12),
             Text(
-              '© MapTiler © OpenStreetMap contributors · Protomaps · GeoNames',
+              '© MapTiler © OpenStreetMap contributors · Protomaps · '
+              'GeoNames (CC BY 4.0)',
               style: Theme.of(ctx).textTheme.bodySmall,
             ),
           ],
@@ -378,6 +405,7 @@ class OfflineMapSurface extends StatelessWidget {
                       actionsOpen: actionsOpen,
                       onToggleActions: onToggleActions,
                       onActiveChanged: onSearchActive,
+                      near: () => controller.camera.center,
                       onSelected: (place) =>
                           actions.selectPlace(context, place),
                     ),
@@ -465,11 +493,17 @@ class _Credit extends StatelessWidget {
           ),
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-            child: Text(
-              '© MapTiler © OpenStreetMap',
-              style: TextStyle(
-                fontSize: 10,
-                color: cs.onSurface.withValues(alpha: 0.7),
+            // Names the map that's drawing right now.
+            child: ValueListenableBuilder<bool>(
+              valueListenable: HybridBasemap.showingOffline,
+              builder: (context, offline, _) => Text(
+                offline
+                    ? '© Protomaps © OpenStreetMap'
+                    : '© MapTiler © OpenStreetMap',
+                style: TextStyle(
+                  fontSize: 10,
+                  color: cs.onSurface.withValues(alpha: 0.7),
+                ),
               ),
             ),
           ),

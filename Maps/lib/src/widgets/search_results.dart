@@ -43,7 +43,7 @@ class OfflineSearchResults extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   subtitle: Text(
-                    '${place.countryName} · ${place.category}',
+                    place.subtitle,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),

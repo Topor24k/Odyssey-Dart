@@ -17,6 +17,11 @@ class HybridBasemap extends StatefulWidget {
   final bool controls;
   final double controlsBottom;
   final bool? satellite;
+
+  /// Whether the map on screen is the offline Protomaps pack (rather than
+  /// MapTiler's online map), so credits can name the right source.
+  static final showingOffline = ValueNotifier<bool>(false);
+
   @override
   State<HybridBasemap> createState() => _HybridBasemapState();
 }
@@ -42,6 +47,12 @@ class _HybridBasemapState extends State<HybridBasemap> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final offline = _offline;
+    if (HybridBasemap.showingOffline.value != offline) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => HybridBasemap.showingOffline.value = offline,
+      );
+    }
 
     return Stack(
       children: [
